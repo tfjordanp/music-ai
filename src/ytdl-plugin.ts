@@ -14,18 +14,31 @@ export interface DownloadTask extends EventTarget {
   result: Promise<{ filePath: string; webPath: string; title: string }>;
   abort(): Promise<void>;
 
-  addEventListener(type: 'progress', callback: (event: CustomEvent<YtdlProgress>) => void): void;
-  removeEventListener(type: 'progress', callback: (event: CustomEvent<YtdlProgress>) => void): void;
+  addEventListener(
+    type: 'progress',
+    callback: EventListenerOrEventListenerObject | null,
+    options?: boolean | AddEventListenerOptions
+  ): void;
+  removeEventListener(
+    type: 'progress',
+    callback: EventListenerOrEventListenerObject | null,
+    options?: boolean | EventListenerOptions
+  ): void;
 }
 
 export class YtdlError extends Error {
+  code: 'ABORTED' | 'NETWORK_ERROR' | 'INVALID_URL' | 'OTHER_ERROR';
+  details?: string;
+
   constructor(
     message: string,
-    public code: 'ABORTED' | 'NETWORK_ERROR' | 'INVALID_URL' | 'OTHER_ERROR',
-    public details?: string
+    code: 'ABORTED' | 'NETWORK_ERROR' | 'INVALID_URL' | 'OTHER_ERROR',
+    details?: string
   ) {
     super(message);
     this.name = 'YtdlError';
+    this.code = code;
+    this.details = details;
   }
 }
 
@@ -70,7 +83,10 @@ class YtdlWebPlugin extends WebPlugin implements YtdlPlugin {
     const eventTarget = new EventTarget();
     let downloadId: string | undefined;
 
-    const nativePlugin = this;
+    const nativePlugin = this as unknown as {
+      addListener: (event: string, cb: (data: any) => void) => Promise<{ remove: () => void }>;
+      invoke: (method: string, options?: any) => Promise<any>;
+    };
 
     const resultPromise = new Promise<{ filePath: string; webPath: string; title: string }>(async (resolve, reject) => {
       let listener: any;

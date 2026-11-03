@@ -1,60 +1,602 @@
-import './style.css'
-import heroImg from './assets/hero.png'
-import typescriptLogo from './assets/typescript.svg'
-import viteLogo from './assets/vite.svg'
-import { setupCounter } from './counter.ts'
+import './style.css';
+import { Ytdl, YtdlError, type DownloadTask, type YtdlProgress } from './ytdl-plugin';
+import {
+  addToLibrary,
+  loadLibrary,
+  makeId,
+  removeFromLibrary,
+  type LibraryItem,
+} from './library';
+import { MediaPlayer } from './player';
 
-document.querySelector<HTMLDivElement>('#app')!.innerHTML = `
-<section id="center">
-  <div class="hero">
-    <img src="${heroImg}" class="base" width="170" height="179">
-    <img src="${typescriptLogo}" class="framework" alt="TypeScript logo"/>
-    <img src="${viteLogo}" class="vite" alt="Vite logo" />
+/* ------------------------------------------------------------------ */
+/*  Helpers                                                            */
+/* ------------------------------------------------------------------ */
+
+const $ = <T extends Element = HTMLElement>(sel: string, root: ParentNode = document) =>
+  root.querySelector<T>(sel);
+
+function formatBytes(bytes?: number): string {
+  if (!bytes || bytes <= 0) return '—';
+  const units = ['B', 'KB', 'MB', 'GB'];
+  let i = 0;
+  let n = bytes;
+  while (n >= 1024 && i < units.length - 1) {
+    n /= 1024;
+    i++;
+  }
+  return `${n.toFixed(n >= 10 || i === 0 ? 0 : 1)} ${units[i]}`;
+}
+
+function formatTime(seconds: number): string {
+  if (!Number.isFinite(seconds) || seconds < 0) seconds = 0;
+  const m = Math.floor(seconds / 60);
+  const s = Math.floor(seconds % 60);
+  return `${m}:${s.toString().padStart(2, '0')}`;
+}
+
+/** Deterministic gradient from a string, used as placeholder album art. */
+function gradientFor(seed: string): string {
+  let h = 0;
+  for (let i = 0; i < seed.length; i++) h = (h * 31 + seed.charCodeAt(i)) % 360;
+  const h2 = (h + 60) % 360;
+  return `linear-gradient(135deg, hsl(${h} 85% 55%), hsl(${h2} 85% 45%))`;
+}
+
+function escapeHtml(str: string): string {
+  const map: Record<string, string> = {
+    '&': '&' + 'amp;',
+    '<': '&' + 'lt;',
+    '>': '&' + 'gt;',
+    '"': '&' + 'quot;',
+  };
+  return str.replace(/[&<>"]/g, (c) => map[c]);
+}
+
+/* ------------------------------------------------------------------ */
+/*  App shell                                                          */
+/* ------------------------------------------------------------------ */
+
+const app = $('#app')!;
+app.innerHTML = `
+  <div class="aurora" aria-hidden="true">
+    <span class="blob b1"></span>
+    <span class="blob b2"></span>
+    <span class="blob b3"></span>
   </div>
-  <div>
-    <h1>Get started</h1>
-    <p>Edit <code>src/main.ts</code> and save to test <code>HMR</code></p>
-  </div>
-  <button id="counter" type="button" class="counter"></button>
-</section>
+  <div class="particles" aria-hidden="true"></div>
 
-<div class="ticks"></div>
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-mark" aria-hidden="true">
+        <svg viewBox="0 0 24 24" width="20" height="20"><path d="M12 3v10.55A4 4 0 1 0 14 17V7h4V3z" fill="currentColor"/></svg>
+      </span>
+      <span class="brand-name">MusicAI</span>
+    </div>
+    <button class="icon-btn" id="open-library" aria-label="Open library">
+      <svg viewBox="0 0 24 24" width="22" height="22"><path d="M4 6h16M4 12h16M4 18h10" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+    </button>
+  </header>
 
-<section id="next-steps">
-  <div id="docs">
-    <svg class="icon" role="presentation" aria-hidden="true"><use href="/icons.svg#documentation-icon"></use></svg>
-    <h2>Documentation</h2>
-    <p>Your questions, answered</p>
-    <ul>
-      <li>
-        <a href="https://vite.dev/" target="_blank">
-          <img class="logo" src="${viteLogo}" alt="" />
-          Explore Vite
-        </a>
-      </li>
-      <li>
-        <a href="https://www.typescriptlang.org" target="_blank">
-          <img class="button-icon" src="${typescriptLogo}" alt="">
-          Learn more
-        </a>
-      </li>
-    </ul>
-  </div>
-  <div id="social">
-    <svg class="icon" role="presentation" aria-hidden="true"><use href="/icons.svg#social-icon"></use></svg>
-    <h2>Connect with us</h2>
-    <p>Join the Vite community</p>
-    <ul>
-      <li><a href="https://github.com/vitejs/vite" target="_blank"><svg class="button-icon" role="presentation" aria-hidden="true"><use href="/icons.svg#github-icon"></use></svg>GitHub</a></li>
-      <li><a href="https://chat.vite.dev/" target="_blank"><svg class="button-icon" role="presentation" aria-hidden="true"><use href="/icons.svg#discord-icon"></use></svg>Discord</a></li>
-      <li><a href="https://x.com/vite_js" target="_blank"><svg class="button-icon" role="presentation" aria-hidden="true"><use href="/icons.svg#x-icon"></use></svg>X.com</a></li>
-      <li><a href="https://bsky.app/profile/vite.dev" target="_blank"><svg class="button-icon" role="presentation" aria-hidden="true"><use href="/icons.svg#bluesky-icon"></use></svg>Bluesky</a></li>
-    </ul>
-  </div>
-</section>
+  <main class="screen" id="home">
+    <section class="hero">
+      <h1 class="hero-title">Grab any <span class="grad">beat</span></h1>
+      <p class="hero-sub">Paste a link, pick your vibe, and let it flow.</p>
+    </section>
 
-<div class="ticks"></div>
-<section id="spacer"></section>
-`
+    <section class="card downloader">
+      <label class="field">
+        <span class="field-label">Media URL</span>
+        <div class="input-wrap">
+          <input id="url" type="url" inputmode="url" autocomplete="off" spellcheck="false"
+                 placeholder="https://youtube.com/watch?v=…" />
+          <button class="mini-btn" id="paste" type="button" aria-label="Paste">
+            <svg viewBox="0 0 24 24" width="18" height="18"><path d="M9 3h6a2 2 0 0 1 2 2v1h1a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h1V5a2 2 0 0 1 2-2z" stroke="currentColor" stroke-width="1.8" fill="none"/></svg>
+          </button>
+          <button class="mini-btn" id="clear" type="button" aria-label="Clear" hidden>
+            <svg viewBox="0 0 24 24" width="18" height="18"><path d="M6 6l12 12M18 6L6 18" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+          </button>
+        </div>
+      </label>
 
-setupCounter(document.querySelector<HTMLButtonElement>('#counter')!)
+      <div class="segmented" id="mode" role="tablist" aria-label="Download mode">
+        <span class="seg-thumb" aria-hidden="true"></span>
+        <button class="seg" data-mode="audio" role="tab" aria-selected="true">Audio</button>
+        <button class="seg" data-mode="video" role="tab" aria-selected="false">Video</button>
+      </div>
+
+      <div class="quality" id="quality" aria-label="Quality">
+        <button class="chip" data-q="best">Best</button>
+        <button class="chip" data-q="1080">1080p</button>
+        <button class="chip" data-q="720">720p</button>
+        <button class="chip" data-q="480">480p</button>
+        <button class="chip" data-q="360">360p</button>
+      </div>
+
+      <button class="cta" id="download" type="button">
+        <span class="cta-label">Download</span>
+        <span class="cta-spinner" aria-hidden="true"></span>
+      </button>
+    </section>
+
+    <section class="progress-card" id="progress-card" hidden>
+      <div class="ring-wrap">
+        <svg class="ring" viewBox="0 0 120 120">
+          <circle class="ring-track" cx="60" cy="60" r="52" />
+          <circle class="ring-fill" cx="60" cy="60" r="52" />
+        </svg>
+        <div class="ring-center">
+          <span class="ring-pct" id="pct">0%</span>
+          <span class="ring-status" id="status">Starting…</span>
+        </div>
+      </div>
+      <div class="progress-meta">
+        <div class="meta-row"><span>Speed</span><b id="speed">—</b></div>
+        <div class="meta-row"><span>ETA</span><b id="eta">—</b></div>
+        <div class="meta-row"><span>Size</span><b id="size">—</b></div>
+      </div>
+      <button class="ghost-btn" id="cancel" type="button">Cancel</button>
+    </section>
+
+    <section class="library" id="library-section">
+      <div class="section-head">
+        <h2>Your Library</h2>
+        <span class="count" id="lib-count">0</span>
+      </div>
+      <div class="lib-list" id="lib-list"></div>
+      <div class="empty" id="lib-empty">
+        <div class="empty-art" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="34" height="34"><path d="M12 3v10.55A4 4 0 1 0 14 17V7h4V3z" fill="currentColor"/></svg>
+        </div>
+        <p>Nothing here yet.<br/>Download something to get started.</p>
+      </div>
+    </section>
+  </main>
+
+  <!-- Player bottom sheet -->
+  <div class="sheet-backdrop" id="sheet-backdrop" hidden></div>
+  <section class="player-sheet" id="player" aria-hidden="true">
+    <div class="sheet-grab" id="sheet-grab" aria-hidden="true"></div>
+    <div class="player-art" id="player-art">
+      <div class="vinyl" aria-hidden="true"></div>
+      <div class="eq" aria-hidden="true">
+        <span></span><span></span><span></span><span></span><span></span>
+      </div>
+    </div>
+    <div class="player-info">
+      <h3 id="player-title">—</h3>
+      <p id="player-sub">—</p>
+    </div>
+    <div class="scrubber">
+      <input type="range" id="seek" min="0" max="1000" value="0" step="1" aria-label="Seek" />
+      <div class="times"><span id="t-cur">0:00</span><span id="t-dur">0:00</span></div>
+    </div>
+    <div class="controls">
+      <button class="ctrl" id="back10" aria-label="Back 10 seconds">
+        <svg viewBox="0 0 24 24" width="26" height="26"><path d="M11 5L4 12l7 7M4 12h9a6 6 0 1 1 0 12" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      </button>
+      <button class="ctrl play" id="play" aria-label="Play">
+        <svg class="i-play" viewBox="0 0 24 24" width="30" height="30"><path d="M8 5v14l11-7z" fill="currentColor"/></svg>
+        <svg class="i-pause" viewBox="0 0 24 24" width="30" height="30"><path d="M7 5h4v14H7zM13 5h4v14h-4z" fill="currentColor"/></svg>
+      </button>
+      <button class="ctrl" id="fwd10" aria-label="Forward 10 seconds">
+        <svg viewBox="0 0 24 24" width="26" height="26"><path d="M13 5l7 7-7 7M20 12h-9a6 6 0 1 0 0 12" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      </button>
+    </div>
+  </section>
+
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+  <div class="confetti" id="confetti" aria-hidden="true"></div>
+`;
+
+/* ------------------------------------------------------------------ */
+/*  Particles                                                          */
+/* ------------------------------------------------------------------ */
+
+(function spawnParticles() {
+  const host = $('.particles')!;
+  const count = 18;
+  for (let i = 0; i < count; i++) {
+    const p = document.createElement('span');
+    p.style.left = `${Math.random() * 100}%`;
+    p.style.animationDelay = `${Math.random() * 12}s`;
+    p.style.animationDuration = `${10 + Math.random() * 10}s`;
+    p.style.opacity = `${0.15 + Math.random() * 0.4}`;
+    const size = 2 + Math.random() * 4;
+    p.style.width = `${size}px`;
+    p.style.height = `${size}px`;
+    host.appendChild(p);
+  }
+})();
+
+/* ------------------------------------------------------------------ */
+/*  Toast                                                              */
+/* ------------------------------------------------------------------ */
+
+let toastTimer: number | undefined;
+function toast(message: string, kind: 'info' | 'error' = 'info') {
+  const el = $('#toast')!;
+  el.textContent = message;
+  el.className = `toast show ${kind}`;
+  window.clearTimeout(toastTimer);
+  toastTimer = window.setTimeout(() => {
+    el.className = 'toast';
+  }, 3200);
+}
+
+/* ------------------------------------------------------------------ */
+/*  Downloader state                                                   */
+/* ------------------------------------------------------------------ */
+
+type Mode = 'audio' | 'video';
+type Quality = 'best' | 1080 | 720 | 480 | 360;
+
+let mode: Mode = 'audio';
+let quality: Quality = 'best';
+let activeTask: DownloadTask | null = null;
+
+const urlInput = $('#url') as HTMLInputElement;
+const clearBtn = $('#clear') as HTMLButtonElement;
+const downloadBtn = $('#download') as HTMLButtonElement;
+const progressCard = $('#progress-card') as HTMLElement;
+
+urlInput.addEventListener('input', () => {
+  clearBtn.hidden = urlInput.value.length === 0;
+});
+
+clearBtn.addEventListener('click', () => {
+  urlInput.value = '';
+  clearBtn.hidden = true;
+  urlInput.focus();
+});
+
+$('#paste')!.addEventListener('click', async () => {
+  try {
+    const text = await navigator.clipboard.readText();
+    if (text) {
+      urlInput.value = text.trim();
+      clearBtn.hidden = false;
+      urlInput.focus();
+    }
+  } catch {
+    toast('Clipboard unavailable', 'error');
+  }
+});
+
+// Mode segmented control
+const modeEl = $('#mode')!;
+modeEl.querySelectorAll<HTMLButtonElement>('.seg').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    mode = btn.dataset.mode as Mode;
+    modeEl.querySelectorAll<HTMLButtonElement>('.seg').forEach((b) => {
+      const on = b === btn;
+      b.classList.toggle('active', on);
+      b.setAttribute('aria-selected', String(on));
+    });
+    modeEl.classList.toggle('is-video', mode === 'video');
+    // Quality only matters for video; dim it for audio.
+    $('#quality')!.classList.toggle('disabled', mode === 'audio');
+  });
+});
+modeEl.querySelector<HTMLButtonElement>('.seg[data-mode="audio"]')!.classList.add('active');
+$('#quality')!.classList.add('disabled');
+
+// Quality chips
+const qualityEl = $('#quality')!;
+qualityEl.querySelectorAll<HTMLButtonElement>('.chip').forEach((chip) => {
+  chip.addEventListener('click', () => {
+    if (mode === 'audio') return;
+    const q = chip.dataset.q!;
+    quality = (q === 'best' ? 'best' : (Number(q) as Quality));
+    qualityEl.querySelectorAll<HTMLButtonElement>('.chip').forEach((c) => {
+      c.classList.toggle('active', c === chip);
+    });
+  });
+});
+qualityEl.querySelector<HTMLButtonElement>('.chip[data-q="best"]')!.classList.add('active');
+
+/* ------------------------------------------------------------------ */
+/*  Progress ring                                                      */
+/* ------------------------------------------------------------------ */
+
+const RING_CIRC = 2 * Math.PI * 52;
+const ringFill = $('.ring-fill') as unknown as SVGCircleElement;
+ringFill.style.strokeDasharray = `${RING_CIRC}`;
+ringFill.style.strokeDashoffset = `${RING_CIRC}`;
+
+function setProgress(pct: number) {
+  const clamped = Math.max(0, Math.min(100, pct));
+  ringFill.style.strokeDashoffset = `${RING_CIRC * (1 - clamped / 100)}`;
+  $('#pct')!.textContent = `${Math.round(clamped)}%`;
+}
+
+function resetProgressUI() {
+  setProgress(0);
+  $('#status')!.textContent = 'Starting…';
+  $('#speed')!.textContent = '—';
+  $('#eta')!.textContent = '—';
+  $('#size')!.textContent = '—';
+}
+
+/* ------------------------------------------------------------------ */
+/*  Download flow                                                      */
+/* ------------------------------------------------------------------ */
+
+downloadBtn.addEventListener('click', startDownload);
+
+async function startDownload() {
+  const url = urlInput.value.trim();
+  if (!url) {
+    urlInput.focus();
+    urlInput.classList.add('shake');
+    setTimeout(() => urlInput.classList.remove('shake'), 500);
+    toast('Paste a media URL first', 'error');
+    return;
+  }
+  if (activeTask) return;
+
+  resetProgressUI();
+  progressCard.hidden = false;
+  progressCard.classList.remove('done');
+  requestAnimationFrame(() => progressCard.classList.add('show'));
+  downloadBtn.classList.add('loading');
+  downloadBtn.disabled = true;
+
+  const task = Ytdl.download({
+    url,
+    audioOnly: mode === 'audio',
+    quality: mode === 'audio' ? undefined : quality,
+  });
+  activeTask = task;
+
+  const onProgress = (e: Event) => {
+    const p = (e as CustomEvent<YtdlProgress>).detail;
+    if (p.status === 'downloading') {
+      setProgress(p.progress ?? 0);
+      $('#status')!.textContent = 'Downloading…';
+      $('#speed')!.textContent = p.speed || '—';
+      $('#eta')!.textContent = p.eta || '—';
+      if (p.totalBytes) {
+        $('#size')!.textContent = `${formatBytes(p.downloadedBytes)} / ${formatBytes(p.totalBytes)}`;
+      } else if (p.downloadedBytes) {
+        $('#size')!.textContent = formatBytes(p.downloadedBytes);
+      }
+    } else if (p.status === 'finished') {
+      setProgress(100);
+      $('#status')!.textContent = 'Finishing…';
+    }
+  };
+  task.addEventListener('progress', onProgress);
+
+  try {
+    const result = await task.result;
+    setProgress(100);
+    $('#status')!.textContent = 'Done!';
+    progressCard.classList.add('done');
+    burstConfetti();
+
+    const item: LibraryItem = {
+      id: makeId(),
+      title: result.title || 'Untitled',
+      webPath: result.webPath,
+      filePath: result.filePath,
+      audioOnly: mode === 'audio',
+      createdAt: Date.now(),
+    };
+    renderLibrary(addToLibrary(item));
+    toast('Download complete', 'info');
+
+    // Auto-open the player for the freshly downloaded item.
+    setTimeout(() => openPlayer(item), 650);
+  } catch (err) {
+    const message =
+      err instanceof YtdlError
+        ? err.code === 'ABORTED'
+          ? 'Download cancelled'
+          : err.message
+        : 'Download failed';
+    $('#status')!.textContent = err instanceof YtdlError && err.code === 'ABORTED' ? 'Cancelled' : 'Error';
+    toast(message, 'error');
+    progressCard.classList.remove('show');
+    setTimeout(() => (progressCard.hidden = true), 300);
+  } finally {
+    activeTask = null;
+    downloadBtn.classList.remove('loading');
+    downloadBtn.disabled = false;
+    // Collapse the progress card shortly after success.
+    if (progressCard.classList.contains('done')) {
+      setTimeout(() => {
+        progressCard.classList.remove('show');
+        setTimeout(() => (progressCard.hidden = true), 300);
+      }, 1400);
+    }
+  }
+}
+
+$('#cancel')!.addEventListener('click', async () => {
+  if (!activeTask) return;
+  $('#status')!.textContent = 'Cancelling…';
+  await activeTask.abort();
+});
+
+/* ------------------------------------------------------------------ */
+/*  Confetti                                                           */
+/* ------------------------------------------------------------------ */
+
+function burstConfetti() {
+  const host = $('#confetti')!;
+  const colors = ['#7c5cff', '#22d3ee', '#f472b6', '#facc15', '#34d399'];
+  for (let i = 0; i < 40; i++) {
+    const piece = document.createElement('span');
+    piece.className = 'confetti-piece';
+    piece.style.left = '50%';
+    piece.style.top = '40%';
+    piece.style.background = colors[i % colors.length];
+    const angle = Math.random() * Math.PI * 2;
+    const dist = 80 + Math.random() * 220;
+    piece.style.setProperty('--dx', `${Math.cos(angle) * dist}px`);
+    piece.style.setProperty('--dy', `${Math.sin(angle) * dist}px`);
+    piece.style.setProperty('--rot', `${Math.random() * 720 - 360}deg`);
+    piece.style.animationDelay = `${Math.random() * 0.1}s`;
+    host.appendChild(piece);
+    setTimeout(() => piece.remove(), 1200);
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/*  Library                                                            */
+/* ------------------------------------------------------------------ */
+
+const libList = $('#lib-list')!;
+const libEmpty = $('#lib-empty')!;
+const libCount = $('#lib-count')!;
+
+function renderLibrary(items: LibraryItem[]) {
+  libCount.textContent = String(items.length);
+  libEmpty.hidden = items.length > 0;
+  libList.innerHTML = '';
+
+  items.forEach((item, index) => {
+    const row = document.createElement('div');
+    row.className = 'lib-item';
+    row.style.animationDelay = `${Math.min(index * 60, 400)}ms`;
+    row.dataset.id = item.id;
+    row.innerHTML = `
+      <div class="lib-art" style="background:${gradientFor(item.title)}">
+        <svg viewBox="0 0 24 24" width="20" height="20"><path d="M8 5v14l11-7z" fill="currentColor"/></svg>
+      </div>
+      <div class="lib-text">
+        <span class="lib-title">${escapeHtml(item.title)}</span>
+        <span class="lib-sub">${item.audioOnly ? 'Audio' : 'Video'} · ${new Date(item.createdAt).toLocaleDateString()}</span>
+      </div>
+      <button class="lib-del" aria-label="Delete">
+        <svg viewBox="0 0 24 24" width="18" height="18"><path d="M6 7h12M9 7V5h6v2M8 7l1 12h6l1-12" stroke="currentColor" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      </button>
+    `;
+
+    row.addEventListener('click', (e) => {
+      if ((e.target as HTMLElement).closest('.lib-del')) return;
+      openPlayer(item);
+    });
+
+    row.querySelector('.lib-del')!.addEventListener('click', (e) => {
+      e.stopPropagation();
+      row.classList.add('removing');
+      setTimeout(() => {
+        renderLibrary(removeFromLibrary(item.id));
+        if (player.item?.id === item.id) closePlayer();
+      }, 260);
+    });
+
+    libList.appendChild(row);
+  });
+}
+
+$('#open-library')!.addEventListener('click', () => {
+  $('#library-section')!.scrollIntoView({ behavior: 'smooth', block: 'start' });
+});
+
+/* ------------------------------------------------------------------ */
+/*  Player                                                             */
+/* ------------------------------------------------------------------ */
+
+const playerSheet = $('#player')!;
+const backdrop = $('#sheet-backdrop')!;
+const seek = $('#seek') as HTMLInputElement;
+const playBtn = $('#play')!;
+let seeking = false;
+
+const player = new MediaPlayer({
+  onTimeUpdate: (current, duration) => {
+    if (!seeking) {
+      const ratio = duration > 0 ? current / duration : 0;
+      seek.value = String(Math.round(ratio * 1000));
+    }
+    $('#t-cur')!.textContent = formatTime(current);
+    $('#t-dur')!.textContent = formatTime(duration);
+  },
+  onPlayStateChange: (playing) => {
+    playerSheet.classList.toggle('playing', playing);
+    playBtn.setAttribute('aria-label', playing ? 'Pause' : 'Play');
+  },
+  onEnded: () => {
+    playerSheet.classList.remove('playing');
+  },
+  onError: (msg) => toast(msg, 'error'),
+});
+
+function openPlayer(item: LibraryItem) {
+  player.load(item);
+  $('#player-title')!.textContent = item.title;
+  $('#player-sub')!.textContent = item.audioOnly ? 'Audio track' : 'Video';
+  const art = $('#player-art')!;
+  art.style.background = gradientFor(item.title);
+  seek.value = '0';
+  $('#t-cur')!.textContent = '0:00';
+  $('#t-dur')!.textContent = '0:00';
+
+  backdrop.hidden = false;
+  requestAnimationFrame(() => {
+    backdrop.classList.add('show');
+    playerSheet.classList.add('open');
+    playerSheet.setAttribute('aria-hidden', 'false');
+  });
+  void player.play();
+}
+
+function closePlayer() {
+  player.pause();
+  playerSheet.classList.remove('open', 'playing');
+  playerSheet.setAttribute('aria-hidden', 'true');
+  backdrop.classList.remove('show');
+  setTimeout(() => (backdrop.hidden = true), 300);
+}
+
+backdrop.addEventListener('click', closePlayer);
+
+playBtn.addEventListener('click', () => player.toggle());
+$('#back10')!.addEventListener('click', () => player.skip(-10));
+$('#fwd10')!.addEventListener('click', () => player.skip(10));
+
+seek.addEventListener('input', () => {
+  seeking = true;
+  const dur = player.duration;
+  if (dur > 0) {
+    const t = (Number(seek.value) / 1000) * dur;
+    $('#t-cur')!.textContent = formatTime(t);
+  }
+});
+seek.addEventListener('change', () => {
+  const dur = player.duration;
+  if (dur > 0) player.seek((Number(seek.value) / 1000) * dur);
+  seeking = false;
+});
+
+// Swipe-down to dismiss the sheet.
+let dragStartY = 0;
+let dragging = false;
+playerSheet.addEventListener('pointerdown', (e) => {
+  if ((e.target as HTMLElement).closest('.scrubber, .controls')) return;
+  dragging = true;
+  dragStartY = e.clientY;
+  playerSheet.style.transition = 'none';
+});
+window.addEventListener('pointermove', (e) => {
+  if (!dragging) return;
+  const dy = Math.max(0, e.clientY - dragStartY);
+  playerSheet.style.transform = `translateY(${dy}px)`;
+});
+window.addEventListener('pointerup', (e) => {
+  if (!dragging) return;
+  dragging = false;
+  playerSheet.style.transition = '';
+  playerSheet.style.transform = '';
+  const dy = e.clientY - dragStartY;
+  if (dy > 120) closePlayer();
+});
+
+/* ------------------------------------------------------------------ */
+/*  Boot                                                               */
+/* ------------------------------------------------------------------ */
+
+renderLibrary(loadLibrary());
