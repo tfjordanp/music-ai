@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">MusicAI</string>
+    <string name="title_activity_main">MusicAI</string>
+    <string name="package_name">com.yodenquest04.musicai</string>
+    <string name="custom_url_scheme">com.yodenquest04.musicai</string>
+</resources>
