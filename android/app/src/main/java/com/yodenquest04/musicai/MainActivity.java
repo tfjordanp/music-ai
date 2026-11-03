@@ -8,12 +8,12 @@ import com.chaquo.python.android.AndroidPlatform;
 public class MainActivity extends BridgeActivity {
     @Override
     public void onCreate(Bundle savedInstanceState) {
+        registerPlugin(YtdlPlugin.class);
+
         super.onCreate(savedInstanceState);
 
         if (!Python.isStarted()) {
             Python.start(new AndroidPlatform(this));
         }
-
-        registerPlugin(YtdlPlugin.class);
     }
 }

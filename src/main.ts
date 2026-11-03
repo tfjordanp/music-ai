@@ -9,6 +9,9 @@ import {
 } from './library';
 import { MediaPlayer } from './player';
 
+import eruda from 'eruda';
+eruda.init();
+
 /* ------------------------------------------------------------------ */
 /*  Helpers                                                            */
 /* ------------------------------------------------------------------ */

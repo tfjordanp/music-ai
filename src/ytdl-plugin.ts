@@ -1,4 +1,22 @@
-import { registerPlugin, WebPlugin } from '@capacitor/core';
+import { registerPlugin, type PluginListenerHandle } from '@capacitor/core';
+
+const LOG_PREFIX = '[Ytdl]';
+const log = (...args: unknown[]) => console.log(LOG_PREFIX, ...args);
+const error = (...args: unknown[]) => console.error(LOG_PREFIX, ...args);
+
+export interface YtdlNativePlugin {
+  getInfo(options: { url: string }): Promise<YtdlVideoInfo>;
+  download(options: {
+    url: string;
+    audioOnly?: boolean;
+    quality?: 'best' | 144 | 240 | 360 | 480 | 720 | 1080 | 1440 | 2160;
+    qualitySelectionStrategy?: 'left-first' | 'right-first';
+  }): Promise<{ filePath: string; webPath: string; title: string; downloadId: string }>;
+  abort(options: { downloadId: string }): Promise<void>;
+  addListener(eventName: 'ytdlpProgress', listenerFunc: (event: YtdlProgress) => void): Promise<PluginListenerHandle>;
+}
+
+const NativeYtdl = registerPlugin<YtdlNativePlugin>('Ytdl');
 
 export interface YtdlPlugin {
   getInfo(options: { url: string }): Promise<YtdlVideoInfo>;
@@ -61,6 +79,7 @@ export interface YtdlFormat {
 }
 
 export interface YtdlProgress {
+  downloadId: string;
   status: 'downloading' | 'finished' | 'error';
   progress: number;
   downloadedBytes?: number;
@@ -69,68 +88,71 @@ export interface YtdlProgress {
   eta?: string;
 }
 
-class YtdlWebPlugin extends WebPlugin implements YtdlPlugin {
-  async getInfo(_options: { url: string }): Promise<YtdlVideoInfo> {
-    throw new Error('Method not implemented on web.');
-  }
+function download(options: {
+  url: string;
+  audioOnly?: boolean;
+  quality?: 'best' | 144 | 240 | 360 | 480 | 720 | 1080 | 1440 | 2160;
+  qualitySelectionStrategy?: 'left-first' | 'right-first';
+}): DownloadTask {
+  log('download() called with options:', options);
+  const eventTarget = new EventTarget();
+  let downloadId: string | undefined;
+  let listenerHandle: PluginListenerHandle | undefined;
 
-  download(options: {
-    url: string;
-    audioOnly?: boolean;
-    quality?: 'best' | 144 | 240 | 360 | 480 | 720 | 1080 | 1440 | 2160;
-    qualitySelectionStrategy?: 'left-first' | 'right-first';
-  }): DownloadTask {
-    const eventTarget = new EventTarget();
-    let downloadId: string | undefined;
-
-    const nativePlugin = this as unknown as {
-      addListener: (event: string, cb: (data: any) => void) => Promise<{ remove: () => void }>;
-      invoke: (method: string, options?: any) => Promise<any>;
-    };
-
-    const resultPromise = new Promise<{ filePath: string; webPath: string; title: string }>(async (resolve, reject) => {
-      let listener: any;
-      try {
-        listener = await nativePlugin.addListener('ytdlpProgress', (data: any) => {
-          if (data.downloadId === downloadId) {
-            const event = new CustomEvent('progress', { detail: data });
-            eventTarget.dispatchEvent(event);
-          }
-        });
-
-        const res: any = await nativePlugin.invoke('download', options);
-        downloadId = res.downloadId;
-
-        resolve({
-          filePath: res.filePath,
-          webPath: res.webPath,
-          title: res.title
-        });
-      } catch (err: any) {
-        const code = err.code || 'OTHER_ERROR';
-        const details = err.details || err.message;
-        reject(new YtdlError(err.message || 'Download failed', code, details));
-      } finally {
-        if (listener) {
-          listener.remove();
+  const resultPromise = new Promise<{ filePath: string; webPath: string; title: string }>(async (resolve, reject) => {
+    try {
+      log('Attaching ytdlpProgress listener...');
+      listenerHandle = await NativeYtdl.addListener('ytdlpProgress', (data: any) => {
+        if (data.downloadId === downloadId) {
+          const event = new CustomEvent('progress', { detail: data });
+          eventTarget.dispatchEvent(event);
         }
-      }
-    });
+      });
 
-    const task = eventTarget as unknown as DownloadTask;
-    task.result = resultPromise;
-    task.abort = async () => {
-      if (downloadId) {
-        try {
-          await nativePlugin.invoke('abort', { downloadId });
-        } catch {}
-      }
-    };
+      log('Invoking NativeYtdl.download()...');
+      const res = await NativeYtdl.download(options);
+      downloadId = res.downloadId;
+      log('NativeYtdl.download() succeeded, downloadId:', downloadId);
 
-    return task;
-  }
+      resolve({
+        filePath: res.filePath,
+        webPath: res.webPath,
+        title: res.title
+      });
+    } catch (err: any) {
+      const code = err.code || 'OTHER_ERROR';
+      const details = err.details || err.message;
+      error('Download failed:', err, '| code:', code, '| details:', details);
+      reject(new YtdlError(err.message || 'Download failed', code, details));
+    } finally {
+      if (listenerHandle) {
+        log('Removing progress listener handle.');
+        listenerHandle.remove();
+      }
+    }
+  });
+
+  const task = eventTarget as unknown as DownloadTask;
+  task.result = resultPromise;
+  task.abort = async () => {
+    log('abort() called. downloadId:', downloadId);
+    if (downloadId) {
+      try {
+        await NativeYtdl.abort({ downloadId });
+        log('NativeYtdl.abort() completed.');
+      } catch (err) {
+        error('NativeYtdl.abort() failed:', err);
+      }
+    }
+  };
+
+  return task;
 }
 
-export const Ytdl = registerPlugin<YtdlPlugin>('Ytdl', {
-  web: () => new YtdlWebPlugin(),
-});
+export const Ytdl: YtdlPlugin = {
+  getInfo: async (options: { url: string }) => {
+    log('getInfo() called:', options);
+    return NativeYtdl.getInfo(options);
+  },
+  download,
+};

@@ -4,6 +4,7 @@ import android.net.Uri;
 import android.os.Environment;
 import android.os.Handler;
 import android.os.Looper;
+import android.util.Log;
 
 import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;
@@ -21,19 +22,24 @@ import java.util.concurrent.Executors;
 @CapacitorPlugin(name = "Ytdl")
 public class YtdlPlugin extends Plugin {
 
+    private static final String TAG = "YtdlPlugin";
+
     private final ExecutorService executor = Executors.newCachedThreadPool();
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
 
     @PluginMethod
     public void getInfo(PluginCall call) {
         String url = call.getString("url");
+        Log.d(TAG, "getInfo called with url: " + url);
         if (url == null || url.isEmpty()) {
+            Log.e(TAG, "getInfo: Missing 'url' parameter");
             call.reject("Missing 'url' parameter", "INVALID_URL");
             return;
         }
 
         executor.execute(() -> {
             try {
+                Log.d(TAG, "getInfo: Starting Python execution for get_info");
                 Python py = Python.getInstance();
                 PyObject helper = py.getModule("ytdlp_helper");
                 PyObject info = helper.callAttr("get_info", url);
@@ -46,8 +52,10 @@ public class YtdlPlugin extends Plugin {
                 result.put("uploader", info.get("uploader"));
                 result.put("formats", info.get("formats").asList());
 
+                Log.d(TAG, "getInfo: Successfully retrieved info for title: " + info.get("title"));
                 mainHandler.post(() -> call.resolve(result));
             } catch (Exception e) {
+                Log.e(TAG, "getInfo: Error executing get_info", e);
                 mainHandler.post(() -> {
                     String msg = e.getMessage() != null ? e.getMessage() : "Unknown error";
                     String code;
@@ -69,7 +77,9 @@ public class YtdlPlugin extends Plugin {
     @PluginMethod
     public void download(PluginCall call) {
         String url = call.getString("url");
+        Log.d(TAG, "download called with url: " + url);
         if (url == null || url.isEmpty()) {
+            Log.e(TAG, "download: Missing 'url' parameter");
             call.reject("Missing 'url' parameter", "INVALID_URL");
             return;
         }
@@ -81,8 +91,9 @@ public class YtdlPlugin extends Plugin {
         Object quality = qualityObj != null ? qualityObj : "best";
 
         String qualitySelectionStrategy = call.getString("qualitySelectionStrategy", "right-first");
-
         String downloadId = UUID.randomUUID().toString();
+
+        Log.d(TAG, "download options -> audioOnly: " + audioOnly + ", quality: " + quality + ", strategy: " + qualitySelectionStrategy + ", downloadId: " + downloadId);
 
         executor.execute(() -> {
             try {
@@ -91,30 +102,37 @@ public class YtdlPlugin extends Plugin {
 
                 Object progressCallback = new Object() {
                     public void call(PyObject progressDict) {
-                        JSObject progressObj = new JSObject();
-                        progressObj.put("downloadId", downloadId);
-                        progressObj.put("status", progressDict.get("status").toString());
-                        progressObj.put("progress", progressDict.get("progress").toDouble());
-                        progressObj.put("downloadedBytes", progressDict.get("downloadedBytes").toLong());
-                        progressObj.put("totalBytes", progressDict.get("totalBytes").toLong());
-                        progressObj.put("speed", progressDict.get("speed").toString());
-                        progressObj.put("eta", progressDict.get("eta").toString());
+                        try {
+                            JSObject progressObj = new JSObject();
+                            progressObj.put("downloadId", downloadId);
+                            progressObj.put("status", progressDict.get("status").toString());
+                            progressObj.put("progress", progressDict.get("progress").toDouble());
+                            progressObj.put("downloadedBytes", progressDict.get("downloadedBytes").toLong());
+                            progressObj.put("totalBytes", progressDict.get("totalBytes").toLong());
+                            progressObj.put("speed", progressDict.get("speed").toString());
+                            progressObj.put("eta", progressDict.get("eta").toString());
 
-                        notifyListeners("ytdlpProgress", progressObj);
+                            notifyListeners("ytdlpProgress", progressObj);
+                        } catch (Exception ex) {
+                            Log.e(TAG, "Error in progress callback", ex);
+                        }
                     }
                 };
 
                 // Public shared Downloads directory
                 File downloadsDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS);
                 if (!downloadsDir.exists()) {
-                    downloadsDir.mkdirs();
+                    boolean created = downloadsDir.mkdirs();
+                    Log.d(TAG, "Downloads directory created: " + created);
                 }
                 String outputDir = downloadsDir.getAbsolutePath();
+                Log.d(TAG, "Download output directory: " + outputDir);
 
                 PyObject resultObj = helper.callAttr("download_media", url, outputDir, audioOnly, quality, qualitySelectionStrategy, downloadId, progressCallback);
 
                 String filePath = resultObj.get("filePath").toString();
                 String title = resultObj.get("title").toString();
+                Log.d(TAG, "Download finished successfully. Title: " + title + ", Path: " + filePath);
 
                 File file = new File(filePath);
                 Uri fileUri = Uri.fromFile(file);
@@ -128,6 +146,7 @@ public class YtdlPlugin extends Plugin {
 
                 mainHandler.post(() -> call.resolve(res));
             } catch (Exception e) {
+                Log.e(TAG, "download: Error executing download_media", e);
                 mainHandler.post(() -> {
                     String msg = e.getMessage() != null ? e.getMessage() : "Unknown error";
                     String code;
@@ -151,16 +170,19 @@ public class YtdlPlugin extends Plugin {
     @PluginMethod
     public void abort(PluginCall call) {
         String downloadId = call.getString("downloadId");
+        Log.d(TAG, "abort called for downloadId: " + downloadId);
         if (downloadId != null && !downloadId.isEmpty()) {
             executor.execute(() -> {
                 try {
                     Python py = Python.getInstance();
                     PyObject helper = py.getModule("ytdlp_helper");
                     helper.callAttr("cancel_download", downloadId);
-                } catch (Exception ignored) {}
+                    Log.d(TAG, "Successfully invoked cancel_download for: " + downloadId);
+                } catch (Exception e) {
+                    Log.e(TAG, "Error aborting download", e);
+                }
             });
         }
-        // Errorless like free() in C
         call.resolve();
     }
 }
