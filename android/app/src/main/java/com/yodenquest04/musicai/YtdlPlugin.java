@@ -122,16 +122,19 @@ public class YtdlPlugin extends Plugin {
                 // Public shared Downloads directory
                 File downloadsDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS);
                 if (!downloadsDir.exists()) {
-                    boolean created = downloadsDir.mkdirs();
-                    Log.d(TAG, "Downloads directory created: " + created);
+                    downloadsDir.mkdirs();
                 }
                 String outputDir = downloadsDir.getAbsolutePath();
                 Log.d(TAG, "Download output directory: " + outputDir);
 
                 PyObject resultObj = helper.callAttr("download_media", url, outputDir, audioOnly, quality, qualitySelectionStrategy, downloadId, progressCallback);
 
-                String filePath = resultObj.get("filePath").toString();
-                String title = resultObj.get("title").toString();
+                PyObject filePathObj = resultObj.get("filePath");
+                String filePath = filePathObj != null ? filePathObj.toString() : "";
+
+                PyObject titleObj = resultObj.get("title");
+                String title = (titleObj != null && !titleObj.toString().equals("None")) ? titleObj.toString() : "Unknown";
+
                 Log.d(TAG, "Download finished successfully. Title: " + title + ", Path: " + filePath);
 
                 File file = new File(filePath);

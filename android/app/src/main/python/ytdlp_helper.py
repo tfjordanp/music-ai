@@ -70,34 +70,24 @@ def download_media(url, output_dir, audio_only=False, quality='best', quality_se
                 except Exception:
                     pass
 
+        # Zero-ffmpeg format selector (single file formats 'best/b' or 'bestaudio/best')
         if audio_only:
-            format_spec = 'ba/b'
-            postprocessors = [{
-                'key': 'FFmpegExtractAudio',
-                'preferredcodec': 'mp3',
-                'preferredquality': '1920',
-            }]
+            format_spec = 'bestaudio/best'
         else:
             if quality == 'best':
-                format_spec = 'bv*+ba/b'
+                format_spec = 'best/b'
             else:
                 h = int(quality)
-                p1_video = f"bv*[height<={h}]"
-                p1_fallback = f"b[height<={h}]"
-                p2_video = "wv*"
-                p2_fallback = "w"
-
                 if quality_selection_strategy == 'left-first':
-                    format_spec = f"{p1_fallback} / {p2_video}+ba / {p1_video}+ba / {p2_fallback} / b"
+                    format_spec = f"b[height<={h}] / w[height>={h}] / b"
                 else:
-                    format_spec = f"{p1_video}+ba / {p2_video}+ba / {p1_fallback} / {p2_fallback} / b"
-            postprocessors = []
+                    format_spec = f"b[height<={h}] / b"
 
         ydl_opts = {
             'format': format_spec,
             'outtmpl': outtmpl,
             'progress_hooks': [progress_hook],
-            'postprocessors': postprocessors,
+            'postprocessors': [],
             'noplaylist': True,
         }
 
@@ -108,9 +98,6 @@ def download_media(url, output_dir, audio_only=False, quality='best', quality_se
         with yt_dlp.YoutubeDL(ydl_opts) as ydl:
             info = ydl.extract_info(url, download=True)
             filename = ydl.prepare_filename(info)
-            if audio_only:
-                base, _ = os.path.splitext(filename)
-                filename = base + '.mp3'
             title = info.get('title', 'Unknown')
             return {
                 'filePath': filename,
