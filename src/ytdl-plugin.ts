@@ -6,6 +6,7 @@ export interface YtdlPlugin {
     url: string;
     audioOnly?: boolean;
     quality?: 'best' | 144 | 240 | 360 | 480 | 720 | 1080 | 1440 | 2160;
+    qualitySelectionStrategy?: 'left-first' | 'right-first';
   }): DownloadTask;
 }
 
@@ -20,7 +21,8 @@ export interface DownloadTask extends EventTarget {
 export class YtdlError extends Error {
   constructor(
     message: string,
-    public code: 'ABORTED' | 'NETWORK_ERROR' | 'EXTRACTION_ERROR' | 'INVALID_URL'
+    public code: 'ABORTED' | 'NETWORK_ERROR' | 'INVALID_URL' | 'OTHER_ERROR',
+    public details?: string
   ) {
     super(message);
     this.name = 'YtdlError';
@@ -63,6 +65,7 @@ class YtdlWebPlugin extends WebPlugin implements YtdlPlugin {
     url: string;
     audioOnly?: boolean;
     quality?: 'best' | 144 | 240 | 360 | 480 | 720 | 1080 | 1440 | 2160;
+    qualitySelectionStrategy?: 'left-first' | 'right-first';
   }): DownloadTask {
     const eventTarget = new EventTarget();
     let downloadId: string | undefined;
@@ -79,7 +82,6 @@ class YtdlWebPlugin extends WebPlugin implements YtdlPlugin {
           }
         });
 
-        // Invoke native download method via plugin bridge
         const res: any = await nativePlugin.invoke('download', options);
         downloadId = res.downloadId;
 
@@ -89,8 +91,9 @@ class YtdlWebPlugin extends WebPlugin implements YtdlPlugin {
           title: res.title
         });
       } catch (err: any) {
-        const code = err.code || 'EXTRACTION_ERROR';
-        reject(new YtdlError(err.message || 'Download failed', code));
+        const code = err.code || 'OTHER_ERROR';
+        const details = err.details || err.message;
+        reject(new YtdlError(err.message || 'Download failed', code, details));
       } finally {
         if (listener) {
           listener.remove();

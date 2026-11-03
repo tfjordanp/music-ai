@@ -1,6 +1,7 @@
 package com.yodenquest04.musicai;
 
 import android.net.Uri;
+import android.os.Environment;
 import android.os.Handler;
 import android.os.Looper;
 
@@ -49,8 +50,17 @@ public class YtdlPlugin extends Plugin {
             } catch (Exception e) {
                 mainHandler.post(() -> {
                     String msg = e.getMessage() != null ? e.getMessage() : "Unknown error";
-                    String code = msg.contains("urlopen error") || msg.contains("Network") ? "NETWORK_ERROR" : "EXTRACTION_ERROR";
-                    call.reject(msg, code, e);
+                    String code;
+                    if (msg.contains("urlopen error") || msg.contains("Network")) {
+                        code = "NETWORK_ERROR";
+                    } else if (msg.contains("Unsupported URL") || msg.contains("is not a valid URL")) {
+                        code = "INVALID_URL";
+                    } else {
+                        code = "OTHER_ERROR";
+                    }
+                    JSObject errData = new JSObject();
+                    errData.put("details", msg);
+                    call.reject(msg, code, null, errData);
                 });
             }
         });
@@ -69,6 +79,8 @@ public class YtdlPlugin extends Plugin {
 
         Object qualityObj = call.getData().opt("quality");
         Object quality = qualityObj != null ? qualityObj : "best";
+
+        String qualitySelectionStrategy = call.getString("qualitySelectionStrategy", "right-first");
 
         String downloadId = UUID.randomUUID().toString();
 
@@ -92,8 +104,14 @@ public class YtdlPlugin extends Plugin {
                     }
                 };
 
-                File filesDir = getContext().getFilesDir();
-                PyObject resultObj = helper.callAttr("download_media", url, filesDir.getAbsolutePath(), audioOnly, quality, downloadId, progressCallback);
+                // Public shared Downloads directory
+                File downloadsDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS);
+                if (!downloadsDir.exists()) {
+                    downloadsDir.mkdirs();
+                }
+                String outputDir = downloadsDir.getAbsolutePath();
+
+                PyObject resultObj = helper.callAttr("download_media", url, outputDir, audioOnly, quality, qualitySelectionStrategy, downloadId, progressCallback);
 
                 String filePath = resultObj.get("filePath").toString();
                 String title = resultObj.get("title").toString();
@@ -112,13 +130,19 @@ public class YtdlPlugin extends Plugin {
             } catch (Exception e) {
                 mainHandler.post(() -> {
                     String msg = e.getMessage() != null ? e.getMessage() : "Unknown error";
+                    String code;
                     if (msg.contains("ABORTED")) {
-                        call.reject("Download aborted", "ABORTED");
+                        code = "ABORTED";
                     } else if (msg.contains("urlopen error") || msg.contains("Network")) {
-                        call.reject(msg, "NETWORK_ERROR", e);
+                        code = "NETWORK_ERROR";
+                    } else if (msg.contains("Unsupported URL") || msg.contains("is not a valid URL")) {
+                        code = "INVALID_URL";
                     } else {
-                        call.reject(msg, "EXTRACTION_ERROR", e);
+                        code = "OTHER_ERROR";
                     }
+                    JSObject errData = new JSObject();
+                    errData.put("details", msg);
+                    call.reject(msg, code, null, errData);
                 });
             }
         });

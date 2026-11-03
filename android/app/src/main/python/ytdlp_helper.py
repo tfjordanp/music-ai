@@ -37,16 +37,16 @@ def get_info(url):
             'formats': formats
         }
 
-def download_media(url, output_dir, audio_only=False, quality='best', download_id=None, progress_callback=None):
-    ext = 'mp3' if audio_only else 'mp4'
-    outtmpl = os.path.join(output_dir, '%(title)s.%(ext)s')
+def download_media(url, output_dir, audio_only=False, quality='best', quality_selection_strategy='right-first', download_id=None, progress_callback=None):
+    # Guaranteed unique filename template in public Downloads
+    outtmpl = os.path.join(output_dir, '%(title)s [%(id)s].%(ext)s')
 
     def progress_hook(d):
         if download_id:
             with download_lock:
                 task = active_downloads.get(download_id)
                 if task and task.get('aborted'):
-                    raise Exception("Download aborted by user")
+                    raise Exception("ABORTED")
 
         if progress_callback and d.get('status') == 'downloading':
             total = d.get('total_bytes') or d.get('total_bytes_estimate') or 0
@@ -61,9 +61,9 @@ def download_media(url, output_dir, audio_only=False, quality='best', download_i
                 'eta': d.get('_eta_str', '00:00')
             })
 
-    # Format selector logic
+    # Format selector logic with strategy ('right-first' vs 'left-first')
     if audio_only:
-        format_spec = 'bestaudio/best'
+        format_spec = 'ba/b'
         postprocessors = [{
             'key': 'FFmpegExtractAudio',
             'preferredcodec': 'mp3',
@@ -71,10 +71,20 @@ def download_media(url, output_dir, audio_only=False, quality='best', download_i
         }]
     else:
         if quality == 'best':
-            format_spec = 'bestvideo+bestaudio/best'
+            format_spec = 'bv*+ba/b'
         else:
             h = int(quality)
-            format_spec = f"best[height<={h}]/worst[height>={h}]"
+            p1_video = f"bv*[height<={h}]"
+            p1_fallback = f"b[height<={h}]"
+            p2_video = "wv*"
+            p2_fallback = "w"
+
+            if quality_selection_strategy == 'left-first':
+                # Fallback / smaller streams first, scaling up
+                format_spec = f"{p1_fallback} / {p2_video}+ba / {p1_video}+ba / {p2_fallback} / b"
+            else:
+                # 'right-first' (Default) - Best quality matching ceiling first
+                format_spec = f"{p1_video}+ba / {p2_video}+ba / {p1_fallback} / {p2_fallback} / b"
         postprocessors = []
 
     ydl_opts = {
