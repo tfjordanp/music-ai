@@ -13,5 +13,7 @@ public class MainActivity extends BridgeActivity {
         if (!Python.isStarted()) {
             Python.start(new AndroidPlatform(this));
         }
+
+        registerPlugin(YtdlPlugin.class);
     }
 }
