@@ -1,5 +1,6 @@
 package com.yodenquest04.musicai;
 
+import android.content.Context;
 import android.net.Uri;
 import android.os.Environment;
 import android.os.Handler;
@@ -15,6 +16,8 @@ import com.chaquo.python.PyObject;
 import com.chaquo.python.Python;
 
 import java.io.File;
+import java.io.FileOutputStream;
+import java.io.InputStream;
 import java.util.UUID;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -127,7 +130,11 @@ public class YtdlPlugin extends Plugin {
                 String outputDir = downloadsDir.getAbsolutePath();
                 Log.d(TAG, "Download output directory: " + outputDir);
 
-                PyObject resultObj = helper.callAttr("download_media", url, outputDir, audioOnly, quality, qualitySelectionStrategy, downloadId, progressCallback);
+                String ffmpegBinary = YtdlPlugin.getFFmpegExecutablePath(this.getContext());
+
+                Log.d(TAG, "ffmpegBinary: " + ffmpegBinary);
+
+                PyObject resultObj = helper.callAttr("download_media", url, outputDir, ffmpegBinary, audioOnly, quality, qualitySelectionStrategy, downloadId, progressCallback);
 
                 PyObject filePathObj = resultObj.get("filePath");
                 String filePath = filePathObj != null ? filePathObj.toString() : "";
@@ -187,5 +194,41 @@ public class YtdlPlugin extends Plugin {
             });
         }
         call.resolve();
+    }
+
+    public static String getFFmpegExecutablePath(Context context) {
+        getFFmpegExecutablePath2(context, "ffmpeg.mp3");
+        getFFmpegExecutablePath2(context, "ffprobe.mp3");
+        return context.getFilesDir().getAbsolutePath();
+    }
+    private static String getFFmpegExecutablePath2(Context context, String assetName) {
+        // 1. Create a destination file in the app's internal storage
+        File targetFile = new File(context.getFilesDir(), "ffmpeg");
+
+        // 2. Only copy it if it hasn't been extracted yet
+        if (!targetFile.exists()) {
+            // Open the asset named "ffmpeg" directly from app/src/main/assets/
+            try {
+                InputStream in = context.getAssets().open("ffmpeg/"+assetName);
+                FileOutputStream out = new FileOutputStream(targetFile);
+
+                byte[] buffer = new byte[4096];
+                int read;
+                while ((read = in.read(buffer)) != -1) {
+                    out.write(buffer, 0, read);
+                }
+                out.flush();
+
+                // 3. CRITICAL: Give the binary Linux execution permissions
+                targetFile.setExecutable(true, true);
+
+            } catch (Exception e) {
+                Log.e(TAG, "Error extracting ffmpeg asset", e);
+                return null; // Failed to extract asset
+            }
+        }
+
+        // 4. Returns the true system path (e.g., /data/user/0/your.packagename/files/ffmpeg)
+        return targetFile.getAbsolutePath();
     }
 }
