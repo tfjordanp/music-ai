@@ -24,3 +24,5 @@ dist-ssr
 *.sw?
 
 ui
+
+android/app/src/main/jniLibs

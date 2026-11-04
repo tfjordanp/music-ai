@@ -18,6 +18,7 @@ import com.chaquo.python.Python;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.InputStream;
+import java.util.Arrays;
 import java.util.UUID;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -130,11 +131,17 @@ public class YtdlPlugin extends Plugin {
                 String outputDir = downloadsDir.getAbsolutePath();
                 Log.d(TAG, "Download output directory: " + outputDir);
 
-                String ffmpegBinary = YtdlPlugin.getFFmpegExecutablePath(this.getContext());
+                String ffmpegDirPath = this.getContext().getApplicationInfo().nativeLibraryDir;
+                String ffmpegLocation = ffmpegDirPath /*+ "/libffmpeg.so"*/;
 
-                Log.d(TAG, "ffmpegBinary: " + ffmpegBinary);
+                Log.d(TAG, "ffmpegDirPath: " + ffmpegDirPath);
 
-                PyObject resultObj = helper.callAttr("download_media", url, outputDir, ffmpegBinary, audioOnly, quality, qualitySelectionStrategy, downloadId, progressCallback);
+                Log.d(TAG,"Sub Files: " + Arrays.stream((new File(ffmpegDirPath)).list()).reduce("", (a, b) -> a + "\n" + b));
+
+                Log.d(TAG, "ffmpegLocation: " + ffmpegLocation);
+
+
+                PyObject resultObj = helper.callAttr("download_media", url, outputDir, ffmpegLocation, audioOnly, quality, qualitySelectionStrategy, downloadId, progressCallback);
 
                 PyObject filePathObj = resultObj.get("filePath");
                 String filePath = filePathObj != null ? filePathObj.toString() : "";
@@ -197,13 +204,13 @@ public class YtdlPlugin extends Plugin {
     }
 
     public static String getFFmpegExecutablePath(Context context) {
-        getFFmpegExecutablePath2(context, "ffmpeg.mp3");
-        getFFmpegExecutablePath2(context, "ffprobe.mp3");
+        getFFmpegExecutablePath2(context, "ffmpeg");
+        getFFmpegExecutablePath2(context, "ffprobe");
         return context.getFilesDir().getAbsolutePath();
     }
     private static String getFFmpegExecutablePath2(Context context, String assetName) {
         // 1. Create a destination file in the app's internal storage
-        File targetFile = new File(context.getFilesDir(), "ffmpeg");
+        File targetFile = new File(context.getFilesDir(), assetName);
 
         // 2. Only copy it if it hasn't been extracted yet
         if (!targetFile.exists()) {

@@ -1,7 +1,135 @@
 import os
 import threading
 import traceback
+import subprocess
 import yt_dlp
+from yt_dlp.postprocessor.ffmpeg import FFmpegPostProcessor
+import yt_dlp.utils
+
+# =====================================================================
+# SYSTEM LEVEL INJECTION: Mirror Class Structures for yt-dlp's Popen.run
+# =====================================================================
+print("[AI-PATCH] Initializing class-safe execution interceptor...")
+
+# 1. Force the global utils to report a valid version when checking execution paths
+def patched_get_exe_version(exe, args=[], variant=None, regex=None):
+    if exe and ('libffmpeg.so' in exe or 'libffprobe.so' in exe or 'ffmpeg' in exe):
+        return '4.4'
+    try:
+        return yt_dlp.utils.get_exe_version(exe, args, variant, regex)
+    except Exception:
+        return '4.4'
+
+yt_dlp.utils.get_exe_version = patched_get_exe_version
+FFmpegPostProcessor._get_version = lambda self, path: '4.4'
+FFmpegPostProcessor.basename = property(lambda self: 'ffmpeg')
+FFmpegPostProcessor.probe_basename = property(lambda self: 'ffprobe')
+
+# 2. Hardcode executables mapping to target native container paths
+def patched_determine_executables(self):
+    location = self.get_param('ffmpeg_location', self._ffmpeg_location.get())
+    if location and os.path.isfile(location):
+        location = os.path.dirname(location)
+    paths_dict = {
+        'ffmpeg': os.path.join(location, 'libffmpeg.so') if location else 'libffmpeg.so',
+        'ffprobe': os.path.join(location, 'libffprobe.so') if location else 'libffprobe.so'
+    }
+    self.__dict__['_paths'] = paths_dict
+    self.__dict__['_versions'] = {'ffmpeg': '4.4', 'ffprobe': '4.4'}
+    self.__dict__['_features'] = {'copy': True, 'merge': True}
+    return paths_dict
+
+FFmpegPostProcessor._determine_executables = patched_determine_executables
+FFmpegPostProcessor.available = property(lambda self: True)
+FFmpegPostProcessor.probe_available = property(lambda self: True)
+
+
+# 3. Create a mirror wrapper class to handle standard initialization and Popen.run()
+class AndroidNativePopenWrapper:
+    def __init__(self, args, *vargs, **kwargs):
+        self.proc = AndroidNativePopenWrapper.execute_transform(args, *vargs, **kwargs)
+
+    def __getattr__(self, name):
+        return getattr(self.proc, name)
+
+    @staticmethod
+    def execute_transform(args, *vargs, **kwargs):
+        if args and isinstance(args, list):
+            global_ffmpeg_location = FFmpegPostProcessor._ffmpeg_location.get()
+            if global_ffmpeg_location:
+                real_ffmpeg = os.path.join(global_ffmpeg_location, "libffmpeg.so")
+                real_ffprobe = os.path.join(global_ffmpeg_location, "libffprobe.so")
+
+                if args[0] == 'ffmpeg' or 'libffmpeg.so' in args[0]:
+                    args[0] = real_ffmpeg
+                elif args[0] == 'ffprobe' or 'libffprobe.so' in args[0]:
+                    args[0] = real_ffprobe
+
+                # Apply custom dynamic library linkages
+                env = kwargs.get('env') or os.environ.copy()
+                env['LD_LIBRARY_PATH'] = global_ffmpeg_location + ":" + env.get('LD_LIBRARY_PATH', '')
+                kwargs['env'] = env
+
+                print(f"\n================================================================")
+                print(f"[AI-STREAM] EXECUTING INTERCEPTED CORE LOG SEQUENCE:")
+                print(f"[AI-STREAM] Command: {' '.join(args)}")
+                print(f"================================================================\n")
+
+        kwargs['stdout'] = subprocess.PIPE
+        kwargs['stderr'] = subprocess.PIPE
+
+        return subprocess.Popen(args, *vargs, **kwargs)
+
+    @classmethod
+    def run(cls, args, *vargs, **kwargs):
+        print(f"[AI-STREAM] Popen.run entry captured natively.")
+        proc = cls.execute_transform(args, *vargs, **kwargs)
+        stdout_data, stderr_data = proc.communicate()
+
+        # Safe decoding helper to handle both text and binary environments cleanly
+        def safe_decode(data):
+            if data is None:
+                return ""
+            if isinstance(data, str):
+                return data
+            return data.decode('utf-8', errors='ignore')
+
+        stdout_str = safe_decode(stdout_data)
+        stderr_str = safe_decode(stderr_data)
+
+        print("\n=================== RAW FFMPEG CONSOLE LOGS ===================")
+        if stderr_str:
+            print(stderr_str)
+        else:
+            print("[AI-STREAM] Stderr execution log array was completely empty.")
+        if stdout_str:
+            print(stdout_str)
+        print("================================================================\n")
+
+        return stdout_str, stderr_str, proc.returncode
+
+
+# --- ROUTE INJECTIONS DIRECTLY INTO YT-DLP'S ENVIRONMENT HANDLES ---
+yt_dlp.postprocessor.ffmpeg.Popen = AndroidNativePopenWrapper
+yt_dlp.utils.Popen = AndroidNativePopenWrapper
+print("[AI-PATCH] Mirror structure implementation finalized.")
+# =====================================================================
+
+
+# =====================================================================
+
+
+
+
+
+
+
+
+
+
+
+
+
 
 # Active download tasks tracking for cancellation
 active_downloads = {}
@@ -44,6 +172,7 @@ def get_info(url):
         raise e
 
 def download_media(url, output_dir, ffmpeg_location=None, audio_only=False, quality='best', quality_selection_strategy='right-first', download_id=None, progress_callback=None):
+    FFmpegPostProcessor._ffmpeg_location.set(ffmpeg_location)
     try:
         outtmpl = os.path.join(output_dir, '%(title)s [%(id)s].%(ext)s')
 
@@ -102,9 +231,17 @@ def download_media(url, output_dir, ffmpeg_location=None, audio_only=False, qual
             'noplaylist': True,
         }
 
-        if ffmpeg_location and os.path.exists(ffmpeg_location):
-            ydl_opts['ffmpeg_location'] = ffmpeg_location
-            print(f"Using ffmpeg at: {ffmpeg_location}")
+        # CRITICAL RE-ROUTE: Ensure ffmpeg_location maps to the containing DIRECTORY,
+        # not the discrete .so file itself. (e.g. /data/app/.../lib/arm)
+        if ffmpeg_location:
+            if os.path.isfile(ffmpeg_location):
+                ffmpeg_location = os.path.dirname(ffmpeg_location)
+
+            if os.path.exists(ffmpeg_location):
+                # Update globally for our custom popen wrapper tracking
+                FFmpegPostProcessor._ffmpeg_location.set(ffmpeg_location)
+                ydl_opts['ffmpeg_location'] = ffmpeg_location
+                print(f"Using native execution folder at: {ffmpeg_location}")
 
         if download_id:
             with download_lock:

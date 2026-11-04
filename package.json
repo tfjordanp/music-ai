@@ -17,5 +17,8 @@
     "@capacitor/cli": "^8.6.0",
     "@capacitor/core": "^8.6.0",
     "eruda": "^3.4.3"
+  },
+  "binaries": {
+    "ffmpeg-android": "https://github.com/husen-hn/ffmpeg-android-binary/releases/download/v2.0.0/armeabi-v7a.zip"
   }
 }
