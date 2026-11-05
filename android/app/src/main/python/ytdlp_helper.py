@@ -229,6 +229,12 @@ def download_media(url, output_dir, ffmpeg_location=None, audio_only=False, qual
             'progress_hooks': [progress_hook],
             'postprocessors': postprocessors,
             'noplaylist': True,
+            'merge_output_format': 'mp4',
+            'js_runtimes': {
+                'quickjs': {
+                    'path': ffmpeg_location+'/libqjs.so'
+                }
+            },
         }
 
         # CRITICAL RE-ROUTE: Ensure ffmpeg_location maps to the containing DIRECTORY,
