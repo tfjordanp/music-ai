@@ -202,11 +202,7 @@ def download_media(url, output_dir, ffmpeg_location=None, audio_only=False, qual
         # Advanced format selector with ffmpeg merging support
         if audio_only:
             format_spec = 'bestaudio/best'
-            postprocessors = [{
-                'key': 'FFmpegExtractAudio',
-                'preferredcodec': 'mp3',
-                'preferredquality': '1920',
-            }]
+            postprocessors = []
         else:
             if quality == 'best':
                 format_spec = 'bv*+ba/b'
@@ -256,9 +252,6 @@ def download_media(url, output_dir, ffmpeg_location=None, audio_only=False, qual
         with yt_dlp.YoutubeDL(ydl_opts) as ydl:
             info = ydl.extract_info(url, download=True)
             filename = ydl.prepare_filename(info)
-            if audio_only:
-                base, _ = os.path.splitext(filename)
-                filename = base + '.mp3'
             title = info.get('title', 'Unknown')
             return {
                 'filePath': filename,
