@@ -23,6 +23,9 @@ import java.util.UUID;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
+import java.util.function.Consumer;
+
+
 @CapacitorPlugin(name = "Ytdl")
 public class YtdlPlugin extends Plugin {
 
@@ -104,23 +107,24 @@ public class YtdlPlugin extends Plugin {
                 Python py = Python.getInstance();
                 PyObject helper = py.getModule("ytdlp_helper");
 
-                Object progressCallback = new Object() {
-                    public void call(PyObject progressDict) {
-                        try {
-                            JSObject progressObj = new JSObject();
-                            progressObj.put("downloadId", downloadId);
-                            progressObj.put("status", progressDict.get("status").toString());
-                            progressObj.put("progress", progressDict.get("progress").toDouble());
-                            progressObj.put("downloadedBytes", progressDict.get("downloadedBytes").toLong());
-                            progressObj.put("totalBytes", progressDict.get("totalBytes").toLong());
-                            progressObj.put("speed", progressDict.get("speed").toString());
-                            progressObj.put("eta", progressDict.get("eta").toString());
+                Object progressCallback = (Consumer<Object>) progressDict0 -> {
+                    var val = (String)(progressDict0 instanceof Object[] ? ((Object[])progressDict0)[0] : progressDict0);
+                    try{
+                        var progressDict = new JSObject(val);
+                        JSObject progressObj = new JSObject();
+                        progressObj.put("downloadId", downloadId);
+                        progressObj.put("status", progressDict.get("status"));
+                        progressObj.put("progress", progressDict.get("progress"));
+                        progressObj.put("downloadedBytes", progressDict.get("downloadedBytes"));
+                        progressObj.put("totalBytes", progressDict.get("totalBytes"));
+                        progressObj.put("speed", progressDict.get("speed"));
+                        progressObj.put("eta", progressDict.get("eta"));
 
-                            notifyListeners("ytdlpProgress", progressObj);
-                        } catch (Exception ex) {
-                            Log.e(TAG, "Error in progress callback", ex);
-                        }
+                        notifyListeners("ytdlpProgress", progressObj);
+                    } catch (Exception ex) {
+                        Log.e(TAG, "Error in progress callback", ex);
                     }
+
                 };
 
                 // Public shared Downloads directory

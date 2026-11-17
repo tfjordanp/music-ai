@@ -6,6 +6,8 @@ import yt_dlp
 from yt_dlp.postprocessor.ffmpeg import FFmpegPostProcessor
 import yt_dlp.utils
 
+import json
+
 # =====================================================================
 # SYSTEM LEVEL INJECTION: Mirror Class Structures for yt-dlp's Popen.run
 # =====================================================================
@@ -183,21 +185,41 @@ def download_media(url, output_dir, ffmpeg_location=None, audio_only=False, qual
                     if task and task.get('aborted'):
                         raise Exception("ABORTED")
 
+            print(f"[PROGRESS] status={d.get('status')}")
+
             if progress_callback and d.get('status') == 'downloading':
                 total = d.get('total_bytes') or d.get('total_bytes_estimate') or 0
                 downloaded = d.get('downloaded_bytes') or 0
                 pct = (downloaded / total * 100) if total > 0 else 0
                 try:
-                    progress_callback({
+                    progress_callback(json.dumps({
                         'status': 'downloading',
                         'progress': round(pct, 2),
                         'downloadedBytes': downloaded,
                         'totalBytes': total,
                         'speed': d.get('_speed_str', '0KiB/s'),
                         'eta': d.get('_eta_str', '00:00')
-                    })
-                except Exception:
+                    }))
+                except Exception as e:
+                    print(f"[PROGRESS] {e}")
                     pass
+            elif progress_callback and d.get('status') == 'finished':
+                pass
+
+            print(f"""[PROGRESS] 
+                    filename={d.get('filename')} 
+                    tmpfilename={d.get('tmpfilename')} 
+                    downloaded_bytes={d.get('downloaded_bytes')} 
+                    total_bytes={d.get('total_bytes')} 
+                    total_bytes_estimate={d.get('total_bytes_estimate')} 
+                    elapsed={d.get('elapsed')}
+                    eta={d.get('eta')}
+                    speed={d.get('speed')}
+                    fragment_index={d.get('fragment_index')}
+                    fragment_count={d.get('fragment_count')}
+                    info_dict={d.get('info_dict')}
+                """)
+
 
         # Advanced format selector with ffmpeg merging support
         if audio_only:

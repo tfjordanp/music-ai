@@ -105,6 +105,7 @@ function download(options: {
       listenerHandle = await NativeYtdl.addListener('ytdlpProgress', (data: any) => {
         if (data.downloadId === downloadId) {
           const event = new CustomEvent('progress', { detail: data });
+          //console.log(data);
           eventTarget.dispatchEvent(event);
         }
       });
