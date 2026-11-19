@@ -202,8 +202,8 @@ def download_media(url, output_dir, ffmpeg_location=None, audio_only=False, qual
                         'totalBytes': total,
                         'speed': d.get('_speed_str', '0KiB/s'),
                         'eta': d.get('_eta_str', '00:00'),
-                        'fragment_index': d.get('fragment_index', 0),
-                        'fragment_count': d.get('fragment_count', 1),
+                        'fragmentIndex': d.get('fragment_index') or 0,
+                        'fragmentCount': d.get('fragment_count') or 1,
                     }))
                 except Exception as e:
                     print(f"[PROGRESS] {e}")
@@ -211,6 +211,7 @@ def download_media(url, output_dir, ffmpeg_location=None, audio_only=False, qual
             elif progress_callback and d.get('status') == 'finished':
                 pass
 
+            #fprint(f"""[PROGRESS] {json.dumps(d)}\n\n\n\n""")
             #print(f"""[PROGRESS]
             #        filename={d.get('filename')}
             #        tmpfilename={d.get('tmpfilename')}
@@ -293,9 +294,11 @@ def download_media(url, output_dir, ffmpeg_location=None, audio_only=False, qual
             info = ydl.extract_info(url, download=True)
             filename = ydl.prepare_filename(info)
             title = info.get('title', 'Unknown')
+            height = info.get('height')
             return {
                 'filePath': filename,
-                'title': title
+                'title': title,
+                'height': height if height else 'audio'
             }
     except Exception as e:
         print(f"Error in download_media: {e}")

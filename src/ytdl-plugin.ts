@@ -11,7 +11,7 @@ export interface YtdlNativePlugin {
     audioOnly?: boolean;
     quality?: 'best' | 144 | 240 | 360 | 480 | 720 | 1080 | 1440 | 2160;
     qualitySelectionStrategy?: 'left-first' | 'right-first';
-  }): Promise<{ filePath: string; webPath: string; title: string; downloadId: string }>;
+  }): Promise<{ filePath: string; webPath: string; title: string; downloadId: string; height?: string }>;
   abort(options: { downloadId: string }): Promise<void>;
   addListener(eventName: 'ytdlpProgress' | 'ytdlpDownloadIdReady', listenerFunc: (event: YtdlProgress) => void): Promise<PluginListenerHandle>;
 }
@@ -29,7 +29,7 @@ export interface YtdlPlugin {
 }
 
 export interface DownloadTask extends EventTarget {
-  result: Promise<{ filePath: string; webPath: string; title: string }>;
+  result: Promise<{ filePath: string; webPath: string; title: string; height?: string }>;
   abort(): Promise<void>;
 
   addEventListener(
@@ -86,8 +86,8 @@ export interface YtdlProgress {
   totalBytes?: number;
   speed?: string;
   eta?: string;
-  fragment_index: number;
-  fragment_count: number;
+  fragmentIndex?: number;
+  fragmentCount?: number;
 }
 
 function download(options: {
@@ -102,7 +102,7 @@ function download(options: {
   let listenerHandle: PluginListenerHandle | undefined;
   let listenerHandle2: PluginListenerHandle | undefined;
 
-  const resultPromise = new Promise<{ filePath: string; webPath: string; title: string }>(async (resolve, reject) => {
+  const resultPromise = new Promise<{ filePath: string; webPath: string; title: string; height?: string }>(async (resolve, reject) => {
     try {
       //log('Attaching ytdlpProgress listener...');
       listenerHandle2 = await NativeYtdl.addListener('ytdlpDownloadIdReady', ({downloadId}: any) => {
@@ -128,7 +128,8 @@ function download(options: {
       resolve({
         filePath: res.filePath,
         webPath: res.webPath,
-        title: res.title
+        title: res.title,
+        height: res.height
       });
     } catch (err: any) {
       const code = err.code || 'OTHER_ERROR';

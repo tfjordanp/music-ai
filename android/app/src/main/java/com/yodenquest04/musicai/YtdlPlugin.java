@@ -119,16 +119,19 @@ public class YtdlPlugin extends Plugin {
                     var val = (String)(progressDict0 instanceof Object[] ? ((Object[])progressDict0)[0] : progressDict0);
                     try{
                         var progressDict = new JSObject(val);
-                        JSObject progressObj = new JSObject();
+                        progressDict.put("downloadId", downloadId);
+                        /*JSObject progressObj = new JSObject();
                         progressObj.put("downloadId", downloadId);
                         progressObj.put("status", progressDict.get("status"));
                         progressObj.put("progress", progressDict.get("progress"));
                         progressObj.put("downloadedBytes", progressDict.get("downloadedBytes"));
                         progressObj.put("totalBytes", progressDict.get("totalBytes"));
                         progressObj.put("speed", progressDict.get("speed"));
-                        progressObj.put("eta", progressDict.get("eta"));
+                        progressObj.put("eta", progressDict.get("eta"));*/
 
-                        notifyListeners("ytdlpProgress", progressObj);
+
+
+                        notifyListeners("ytdlpProgress", progressDict);
                     } catch (Exception ex) {
                         Log.e(TAG, "Error in progress callback", ex);
                     }

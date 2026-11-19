@@ -133,6 +133,9 @@ app.innerHTML = `
           <span class="ring-status" id="status">Starting…</span>
         </div>
       </div>
+
+      <div class="stream-stack" id="stream-stack"></div>
+
       <div class="progress-meta">
         <div class="meta-row"><span>Speed</span><b id="speed">—</b></div>
         <div class="meta-row"><span>ETA</span><b id="eta">—</b></div>
@@ -313,12 +316,101 @@ function setProgress(pct: number) {
   $('#pct')!.textContent = `${Math.round(clamped)}%`;
 }
 
+/* ------------------------------------------------------------------ */
+/*  Stream stack (generic N-bar progress)                              */
+/* ------------------------------------------------------------------ */
+
+interface StreamBar {
+  downloaded: number;
+  total: number;
+  el: HTMLElement;
+  fill: HTMLElement;
+  pctEl: HTMLElement;
+  sizeEl: HTMLElement;
+  done: boolean;
+}
+
+const BAR_COLORS = ['#7c5cff', '#22d3ee', '#f472b6', '#facc15', '#34d399', '#fb923c'];
+
+let streamBars: StreamBar[] = [];
+let barCount = 0;
+const streamStack = $('#stream-stack') as HTMLElement;
+
+function resetStreamStack() {
+  streamBars = [];
+  barCount = 0;
+  streamStack.innerHTML = '';
+}
+
+/** Ensure `n` bars exist, creating any missing ones with a staggered reveal. */
+function ensureBars(n: number) {
+  if (n <= barCount) return;
+  for (let i = barCount; i < n; i++) {
+    const color = BAR_COLORS[i % BAR_COLORS.length];
+    const row = document.createElement('div');
+    row.className = 'stream-row';
+    row.style.animationDelay = `${(i - barCount) * 90}ms`;
+    row.innerHTML = `
+      <div class="stream-head">
+        <span class="stream-label">Stream ${i + 1}</span>
+        <span class="stream-pct">0%</span>
+      </div>
+      <div class="stream-track">
+        <div class="stream-fill" style="background:${color}; box-shadow:0 0 12px -2px ${color}"></div>
+      </div>
+      <div class="stream-size">—</div>
+    `;
+    streamStack.appendChild(row);
+    streamBars.push({
+      downloaded: 0,
+      total: 0,
+      el: row,
+      fill: row.querySelector('.stream-fill') as HTMLElement,
+      pctEl: row.querySelector('.stream-pct') as HTMLElement,
+      sizeEl: row.querySelector('.stream-size') as HTMLElement,
+      done: false,
+    });
+  }
+  barCount = n;
+}
+
+function renderStreamBar(index: number) {
+  const bar = streamBars[index];
+  if (!bar) return;
+  const pct = bar.total > 0 ? Math.min(100, (bar.downloaded / bar.total) * 100) : 0;
+  bar.fill.style.width = `${pct}%`;
+  bar.pctEl.textContent = `${Math.round(pct)}%`;
+  bar.sizeEl.textContent =
+    bar.total > 0
+      ? `${formatBytes(bar.downloaded)} / ${formatBytes(bar.total)}`
+      : formatBytes(bar.downloaded);
+
+  const isDone = bar.total > 0 && bar.downloaded >= bar.total;
+  if (isDone && !bar.done) {
+    bar.done = true;
+    bar.el.classList.add('complete');
+  } else if (!isDone && bar.done) {
+    bar.done = false;
+    bar.el.classList.remove('complete');
+  }
+  // Highlight the active bar.
+  streamBars.forEach((b, i) => b.el.classList.toggle('active', i === index && !b.done));
+}
+
+function combinedProgress(): { downloaded: number; total: number; pct: number } {
+  const downloaded = streamBars.reduce((a, b) => a + b.downloaded, 0);
+  const total = streamBars.reduce((a, b) => a + b.total, 0);
+  const pct = total > 0 ? Math.min(100, (downloaded / total) * 100) : 0;
+  return { downloaded, total, pct };
+}
+
 function resetProgressUI() {
   setProgress(0);
   $('#status')!.textContent = 'Starting…';
   $('#speed')!.textContent = '—';
   $('#eta')!.textContent = '—';
   $('#size')!.textContent = '—';
+  resetStreamStack();
 }
 
 /* ------------------------------------------------------------------ */
@@ -354,17 +446,40 @@ async function startDownload() {
 
   const onProgress = (e: Event) => {
     const p = (e as CustomEvent<YtdlProgress>).detail;
-    //console.log('UI - Progress event:', p);
     if (p.status === 'downloading') {
-      setProgress(p.progress ?? 0);
-      $('#status')!.textContent = 'Downloading…';
+      // fragmentCount decides how many bars; fragmentIndex decides which one updates.
+      const count = Math.max(1, p.fragmentCount ?? 1);
+      const index = Math.min(Math.max((p.fragmentIndex ?? 1) - 1, 0), count - 1);
+      ensureBars(count);
+
+      const bar = streamBars[index];
+      bar.downloaded = p.downloadedBytes ?? 0;
+      bar.total = p.totalBytes ?? bar.total;
+      renderStreamBar(index);
+
+      // Ring + size reflect the combined total across all streams.
+      const combined = combinedProgress();
+      setProgress(combined.pct);
+      $('#size')!.textContent =
+        combined.total > 0
+          ? `${formatBytes(combined.downloaded)} / ${formatBytes(combined.total)}`
+          : formatBytes(combined.downloaded);
+
+      // Guess-label the merge phase: all fragments of a multi-fragment stream are done.
+      const merging =
+        count >= 2 &&
+        (p.fragmentIndex ?? 0) >= (p.fragmentCount ?? 0) &&
+        streamBars.every((b) => b.done);
+      if (merging) {
+        $('#status')!.textContent = 'Merging…';
+        progressCard.classList.add('merging');
+      } else {
+        $('#status')!.textContent = count > 1 ? `Stream ${index + 1} of ${count}` : 'Downloading…';
+        progressCard.classList.remove('merging');
+      }
+
       $('#speed')!.textContent = p.speed || '—';
       $('#eta')!.textContent = p.eta || '—';
-      if (p.totalBytes) {
-        $('#size')!.textContent = `${formatBytes(p.downloadedBytes)} / ${formatBytes(p.totalBytes)}`;
-      } else if (p.downloadedBytes) {
-        $('#size')!.textContent = formatBytes(p.downloadedBytes);
-      }
     } else if (p.status === 'finished') {
       setProgress(100);
       $('#status')!.textContent = 'Finishing…';
