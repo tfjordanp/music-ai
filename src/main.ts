@@ -320,7 +320,10 @@ function setProgress(pct: number) {
 /*  Stream stack (generic N-bar progress)                              */
 /* ------------------------------------------------------------------ */
 
+type StreamKey = 'video' | 'audio' | 'merged' | 'unknown';
+
 interface StreamBar {
+  key: StreamKey;
   downloaded: number;
   total: number;
   el: HTMLElement;
@@ -330,53 +333,57 @@ interface StreamBar {
   done: boolean;
 }
 
-const BAR_COLORS = ['#7c5cff', '#22d3ee', '#f472b6', '#facc15', '#34d399', '#fb923c'];
+const STREAM_META: Record<StreamKey, { label: string; color: string }> = {
+  video: { label: 'Video', color: '#7c5cff' },
+  audio: { label: 'Audio', color: '#22d3ee' },
+  merged: { label: 'Download', color: '#f472b6' },
+  unknown: { label: 'Download', color: '#facc15' },
+};
 
 let streamBars: StreamBar[] = [];
-let barCount = 0;
 const streamStack = $('#stream-stack') as HTMLElement;
 
 function resetStreamStack() {
   streamBars = [];
-  barCount = 0;
   streamStack.innerHTML = '';
 }
 
-/** Ensure `n` bars exist, creating any missing ones with a staggered reveal. */
-function ensureBars(n: number) {
-  if (n <= barCount) return;
-  for (let i = barCount; i < n; i++) {
-    const color = BAR_COLORS[i % BAR_COLORS.length];
-    const row = document.createElement('div');
-    row.className = 'stream-row';
-    row.style.animationDelay = `${(i - barCount) * 90}ms`;
-    row.innerHTML = `
-      <div class="stream-head">
-        <span class="stream-label">Stream ${i + 1}</span>
-        <span class="stream-pct">0%</span>
-      </div>
-      <div class="stream-track">
-        <div class="stream-fill" style="background:${color}; box-shadow:0 0 12px -2px ${color}"></div>
-      </div>
-      <div class="stream-size">—</div>
-    `;
-    streamStack.appendChild(row);
-    streamBars.push({
-      downloaded: 0,
-      total: 0,
-      el: row,
-      fill: row.querySelector('.stream-fill') as HTMLElement,
-      pctEl: row.querySelector('.stream-pct') as HTMLElement,
-      sizeEl: row.querySelector('.stream-size') as HTMLElement,
-      done: false,
-    });
-  }
-  barCount = n;
+/** Get (or create) the bar for a given stream, revealing it with a stagger. */
+function ensureBar(key: StreamKey): StreamBar {
+  const existing = streamBars.find((b) => b.key === key);
+  if (existing) return existing;
+
+  const meta = STREAM_META[key];
+  const row = document.createElement('div');
+  row.className = 'stream-row';
+  row.style.animationDelay = `${streamBars.length * 90}ms`;
+  row.innerHTML = `
+    <div class="stream-head">
+      <span class="stream-label">${meta.label}</span>
+      <span class="stream-pct">0%</span>
+    </div>
+    <div class="stream-track">
+      <div class="stream-fill" style="background:${meta.color}; box-shadow:0 0 12px -2px ${meta.color}"></div>
+    </div>
+    <div class="stream-size">—</div>
+  `;
+  streamStack.appendChild(row);
+
+  const bar: StreamBar = {
+    key,
+    downloaded: 0,
+    total: 0,
+    el: row,
+    fill: row.querySelector('.stream-fill') as HTMLElement,
+    pctEl: row.querySelector('.stream-pct') as HTMLElement,
+    sizeEl: row.querySelector('.stream-size') as HTMLElement,
+    done: false,
+  };
+  streamBars.push(bar);
+  return bar;
 }
 
-function renderStreamBar(index: number) {
-  const bar = streamBars[index];
-  if (!bar) return;
+function renderStreamBar(bar: StreamBar) {
   const pct = bar.total > 0 ? Math.min(100, (bar.downloaded / bar.total) * 100) : 0;
   bar.fill.style.width = `${pct}%`;
   bar.pctEl.textContent = `${Math.round(pct)}%`;
@@ -394,7 +401,7 @@ function renderStreamBar(index: number) {
     bar.el.classList.remove('complete');
   }
   // Highlight the active bar.
-  streamBars.forEach((b, i) => b.el.classList.toggle('active', i === index && !b.done));
+  streamBars.forEach((b) => b.el.classList.toggle('active', b === bar && !b.done));
 }
 
 function combinedProgress(): { downloaded: number; total: number; pct: number } {
@@ -447,15 +454,13 @@ async function startDownload() {
   const onProgress = (e: Event) => {
     const p = (e as CustomEvent<YtdlProgress>).detail;
     if (p.status === 'downloading') {
-      // fragmentCount decides how many bars; fragmentIndex decides which one updates.
-      const count = Math.max(1, p.fragmentCount ?? 1);
-      const index = Math.min(Math.max((p.fragmentIndex ?? 1) - 1, 0), count - 1);
-      ensureBars(count);
-
-      const bar = streamBars[index];
+      // The stream (video / audio / merged) is identified natively from the
+      // top-level info_dict codecs; each stream gets its own bar.
+      const key: StreamKey = p.stream ?? 'unknown';
+      const bar = ensureBar(key);
       bar.downloaded = p.downloadedBytes ?? 0;
       bar.total = p.totalBytes ?? bar.total;
-      renderStreamBar(index);
+      renderStreamBar(bar);
 
       // Ring + size reflect the combined total across all streams.
       const combined = combinedProgress();
@@ -465,16 +470,20 @@ async function startDownload() {
           ? `${formatBytes(combined.downloaded)} / ${formatBytes(combined.total)}`
           : formatBytes(combined.downloaded);
 
-      // Guess-label the merge phase: all fragments of a multi-fragment stream are done.
+      // Merge phase: both video and audio streams are present and complete.
+      const hasVideo = streamBars.some((b) => b.key === 'video');
+      const hasAudio = streamBars.some((b) => b.key === 'audio');
       const merging =
-        count >= 2 &&
-        (p.fragmentIndex ?? 0) >= (p.fragmentCount ?? 0) &&
-        streamBars.every((b) => b.done);
+        hasVideo &&
+        hasAudio &&
+        streamBars.filter((b) => b.key === 'video' || b.key === 'audio').every((b) => b.done);
       if (merging) {
         $('#status')!.textContent = 'Merging…';
         progressCard.classList.add('merging');
       } else {
-        $('#status')!.textContent = count > 1 ? `Stream ${index + 1} of ${count}` : 'Downloading…';
+        $('#status')!.textContent = STREAM_META[key].label === 'Download'
+          ? 'Downloading…'
+          : `Downloading ${STREAM_META[key].label.toLowerCase()}…`;
         progressCard.classList.remove('merging');
       }
 

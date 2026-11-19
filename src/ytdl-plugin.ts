@@ -81,6 +81,7 @@ export interface YtdlFormat {
 export interface YtdlProgress {
   downloadId: string;
   status: 'downloading' | 'finished' | 'error';
+  stream?: 'video' | 'audio' | 'merged' | 'unknown';
   progress: number;
   downloadedBytes?: number;
   totalBytes?: number;

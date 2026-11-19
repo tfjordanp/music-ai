@@ -194,16 +194,34 @@ def download_media(url, output_dir, ffmpeg_location=None, audio_only=False, qual
                 total = d.get('total_bytes') or d.get('total_bytes_estimate') or 0
                 downloaded = d.get('downloaded_bytes') or 0
                 pct = (downloaded / total * 100) if total > 0 else 0
+
+                # Identify which stream is downloading from the top-level codec
+                # fields of info_dict (they flip from video -> audio mid-download).
+                info = d.get('info_dict') or {}
+                vcodec = info.get('vcodec')
+                acodec = info.get('acodec')
+                has_v = bool(vcodec) and vcodec != 'none'
+                has_a = bool(acodec) and acodec != 'none'
+                if has_v and has_a:
+                    stream = 'merged'
+                elif has_v:
+                    stream = 'video'
+                elif has_a:
+                    stream = 'audio'
+                else:
+                    stream = 'unknown'
+
                 try:
                     progress_callback(json.dumps({
                         'status': 'downloading',
+                        'stream': stream,
                         'progress': round(pct, 2),
                         'downloadedBytes': downloaded,
                         'totalBytes': total,
                         'speed': d.get('_speed_str', '0KiB/s'),
                         'eta': d.get('_eta_str', '00:00'),
-                        'fragmentIndex': d.get('fragment_index') or 0,
-                        'fragmentCount': d.get('fragment_count') or 1,
+                        'fragmentIndex': d.get('fragment_index'),
+                        'fragmentCount': d.get('fragment_count'),
                     }))
                 except Exception as e:
                     print(f"[PROGRESS] {e}")
