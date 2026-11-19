@@ -176,7 +176,10 @@ def get_info(url):
 def download_media(url, output_dir, ffmpeg_location=None, audio_only=False, quality='best', quality_selection_strategy='right-first', download_id=None, progress_callback=None):
     FFmpegPostProcessor._ffmpeg_location.set(ffmpeg_location)
     try:
-        outtmpl = os.path.join(output_dir, '%(title)s [%(id)s].%(ext)s')
+        if audio_only:
+            outtmpl = os.path.join(output_dir, '%(title)s [%(id)s] [audio].%(ext)s')
+        else:
+            outtmpl = os.path.join(output_dir, '%(title)s [%(id)s] [%(height)sp].%(ext)s')
 
         def progress_hook(d):
             if download_id:
