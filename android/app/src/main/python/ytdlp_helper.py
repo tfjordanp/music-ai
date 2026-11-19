@@ -230,15 +230,26 @@ def download_media(url, output_dir, ffmpeg_location=None, audio_only=False, qual
                 format_spec = 'bv*+ba/b'
             else:
                 h = int(quality)
-                p1_video = f"bv*[height<={h}]"
-                p1_fallback = f"b[height<={h}]"
-                p2_video = "wv*"
-                p2_fallback = "w"
-
                 if quality_selection_strategy == 'left-first':
-                    format_spec = f"{p1_fallback}+ba / {p2_video}+ba / {p1_video}+ba / {p2_fallback} / b"
-                else:
-                    format_spec = f"{p1_video}+ba / {p2_video}+ba / {p1_fallback} / {p2_fallback} / b"
+                    # round DOWN to nearest <= h, else round UP to nearest >= h
+                    # merged first, then video-only + audio, then merged fallback
+                    format_spec = (
+                        f"b[height<={h}]"
+                        f" / bv*[height<={h}]+ba"
+                        f" / b[height>={h}]"
+                        f" / wv*[height>={h}]+ba"
+                        f" / b"
+                    )
+                else:  # right-first
+                    # round UP to nearest >= h, else round DOWN to nearest <= h
+                    # merged first, then video-only + audio, then merged fallback
+                    format_spec = (
+                        f"b[height>={h}]"
+                        f" / wv*[height>={h}]+ba"
+                        f" / b[height<={h}]"
+                        f" / bv*[height<={h}]+ba"
+                        f" / b"
+                    )
             postprocessors = []
 
         ydl_opts = {
