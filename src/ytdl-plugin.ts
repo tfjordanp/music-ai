@@ -86,6 +86,8 @@ export interface YtdlProgress {
   totalBytes?: number;
   speed?: string;
   eta?: string;
+  fragment_index: number;
+  fragment_count: number;
 }
 
 function download(options: {

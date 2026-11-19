@@ -201,7 +201,9 @@ def download_media(url, output_dir, ffmpeg_location=None, audio_only=False, qual
                         'downloadedBytes': downloaded,
                         'totalBytes': total,
                         'speed': d.get('_speed_str', '0KiB/s'),
-                        'eta': d.get('_eta_str', '00:00')
+                        'eta': d.get('_eta_str', '00:00'),
+                        'fragment_index': d.get('fragment_index', 0),
+                        'fragment_count': d.get('fragment_count', 1),
                     }))
                 except Exception as e:
                     print(f"[PROGRESS] {e}")
