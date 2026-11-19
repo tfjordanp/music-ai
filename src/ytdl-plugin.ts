@@ -13,7 +13,7 @@ export interface YtdlNativePlugin {
     qualitySelectionStrategy?: 'left-first' | 'right-first';
   }): Promise<{ filePath: string; webPath: string; title: string; downloadId: string }>;
   abort(options: { downloadId: string }): Promise<void>;
-  addListener(eventName: 'ytdlpProgress', listenerFunc: (event: YtdlProgress) => void): Promise<PluginListenerHandle>;
+  addListener(eventName: 'ytdlpProgress' | 'ytdlpDownloadIdReady', listenerFunc: (event: YtdlProgress) => void): Promise<PluginListenerHandle>;
 }
 
 const NativeYtdl = registerPlugin<YtdlNativePlugin>('Ytdl');
@@ -96,24 +96,32 @@ function download(options: {
 }): DownloadTask {
   log('download() called with options:', options);
   const eventTarget = new EventTarget();
-  let downloadId: string | undefined;
+  let downloadIdG: string | undefined;
   let listenerHandle: PluginListenerHandle | undefined;
+  let listenerHandle2: PluginListenerHandle | undefined;
 
   const resultPromise = new Promise<{ filePath: string; webPath: string; title: string }>(async (resolve, reject) => {
     try {
-      log('Attaching ytdlpProgress listener...');
+      //log('Attaching ytdlpProgress listener...');
+      listenerHandle2 = await NativeYtdl.addListener('ytdlpDownloadIdReady', ({downloadId}: any) => {
+        downloadIdG = downloadId;
+        //log('Received downloadId from native plugin:', downloadIdG);
+      });
+
       listenerHandle = await NativeYtdl.addListener('ytdlpProgress', (data: any) => {
-        if (data.downloadId === downloadId) {
+        //log('RAW progress event:', data, '| downloadIdG:', downloadIdG);
+        //if (data.downloadId === downloadIdG) {
           const event = new CustomEvent('progress', { detail: data });
           //console.log(data);
           eventTarget.dispatchEvent(event);
-        }
+        //}
       });
+
 
       log('Invoking NativeYtdl.download()...');
       const res = await NativeYtdl.download(options);
-      downloadId = res.downloadId;
-      log('NativeYtdl.download() succeeded, downloadId:', downloadId);
+      downloadIdG = res.downloadId;
+      log('NativeYtdl.download() succeeded, downloadId:', downloadIdG);
 
       resolve({
         filePath: res.filePath,
@@ -130,16 +138,20 @@ function download(options: {
         log('Removing progress listener handle.');
         listenerHandle.remove();
       }
+      if (listenerHandle2) {
+        log('Removing downloadIdReady listener handle.');
+        listenerHandle2.remove();
+      }
     }
   });
 
   const task = eventTarget as unknown as DownloadTask;
   task.result = resultPromise;
   task.abort = async () => {
-    log('abort() called. downloadId:', downloadId);
-    if (downloadId) {
+    log('abort() called. downloadId:', downloadIdG);
+    if (downloadIdG) {
       try {
-        await NativeYtdl.abort({ downloadId });
+        await NativeYtdl.abort({ downloadId: downloadIdG });
         log('NativeYtdl.abort() completed.');
       } catch (err) {
         error('NativeYtdl.abort() failed:', err);

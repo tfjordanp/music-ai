@@ -6,7 +6,8 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc && vite build",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "build-sync": "tsc && vite build && npx cap sync android"
   },
   "devDependencies": {
     "typescript": "~7.0.2",

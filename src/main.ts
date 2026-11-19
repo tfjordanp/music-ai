@@ -354,6 +354,7 @@ async function startDownload() {
 
   const onProgress = (e: Event) => {
     const p = (e as CustomEvent<YtdlProgress>).detail;
+    //console.log('UI - Progress event:', p);
     if (p.status === 'downloading') {
       setProgress(p.progress ?? 0);
       $('#status')!.textContent = 'Downloading…';

@@ -15,6 +15,8 @@ import com.getcapacitor.annotation.CapacitorPlugin;
 import com.chaquo.python.PyObject;
 import com.chaquo.python.Python;
 
+import org.json.JSONException;
+
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.InputStream;
@@ -99,6 +101,12 @@ public class YtdlPlugin extends Plugin {
 
         String qualitySelectionStrategy = call.getString("qualitySelectionStrategy", "right-first");
         String downloadId = UUID.randomUUID().toString();
+
+        {
+            var obj = new JSObject();
+            obj.put("downloadId",downloadId);
+            notifyListeners("ytdlpDownloadIdReady",obj);
+        }
 
         Log.d(TAG, "download options -> audioOnly: " + audioOnly + ", quality: " + quality + ", strategy: " + qualitySelectionStrategy + ", downloadId: " + downloadId);
 

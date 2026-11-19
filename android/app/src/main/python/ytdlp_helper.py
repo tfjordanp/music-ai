@@ -206,19 +206,19 @@ def download_media(url, output_dir, ffmpeg_location=None, audio_only=False, qual
             elif progress_callback and d.get('status') == 'finished':
                 pass
 
-            print(f"""[PROGRESS] 
-                    filename={d.get('filename')} 
-                    tmpfilename={d.get('tmpfilename')} 
-                    downloaded_bytes={d.get('downloaded_bytes')} 
-                    total_bytes={d.get('total_bytes')} 
-                    total_bytes_estimate={d.get('total_bytes_estimate')} 
-                    elapsed={d.get('elapsed')}
-                    eta={d.get('eta')}
-                    speed={d.get('speed')}
-                    fragment_index={d.get('fragment_index')}
-                    fragment_count={d.get('fragment_count')}
-                    info_dict={d.get('info_dict')}
-                """)
+            #print(f"""[PROGRESS]
+            #        filename={d.get('filename')}
+            #        tmpfilename={d.get('tmpfilename')}
+            #        downloaded_bytes={d.get('downloaded_bytes')}
+            #        total_bytes={d.get('total_bytes')}
+            #        total_bytes_estimate={d.get('total_bytes_estimate')}
+            #        elapsed={d.get('elapsed')}
+            #        eta={d.get('eta')}
+            #        speed={d.get('speed')}
+            #        fragment_index={d.get('fragment_index')}
+            #        fragment_count={d.get('fragment_count')}
+            #        info_dict={d.get('info_dict')}
+            #    """)
 
 
         # Advanced format selector with ffmpeg merging support
@@ -248,12 +248,14 @@ def download_media(url, output_dir, ffmpeg_location=None, audio_only=False, qual
             'postprocessors': postprocessors,
             'noplaylist': True,
             'merge_output_format': 'mp4',
+            'remote_components': ['ejs:github'],
             'js_runtimes': {
                 'quickjs': {
                     'path': ffmpeg_location+'/libqjs.so'
                 }
             },
         }
+
 
         # CRITICAL RE-ROUTE: Ensure ffmpeg_location maps to the containing DIRECTORY,
         # not the discrete .so file itself. (e.g. /data/app/.../lib/arm)
