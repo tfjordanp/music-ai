@@ -310,10 +310,14 @@ const ringFill = $('.ring-fill') as unknown as SVGCircleElement;
 ringFill.style.strokeDasharray = `${RING_CIRC}`;
 ringFill.style.strokeDashoffset = `${RING_CIRC}`;
 
+let maxPct = 0;
 function setProgress(pct: number) {
   const clamped = Math.max(0, Math.min(100, pct));
-  ringFill.style.strokeDashoffset = `${RING_CIRC * (1 - clamped / 100)}`;
-  $('#pct')!.textContent = `${Math.round(clamped)}%`;
+  // Monotonic: never let the ring move backward (guards against wobbling
+  // downloaded_bytes and the denominator growing when a 2nd stream appears).
+  maxPct = Math.max(maxPct, clamped);
+  ringFill.style.strokeDashoffset = `${RING_CIRC * (1 - maxPct / 100)}`;
+  $('#pct')!.textContent = `${Math.round(maxPct)}%`;
 }
 
 /* ------------------------------------------------------------------ */
@@ -331,6 +335,7 @@ interface StreamBar {
   pctEl: HTMLElement;
   sizeEl: HTMLElement;
   done: boolean;
+  _shownPct?: number;
 }
 
 const STREAM_META: Record<StreamKey, { label: string; color: string }> = {
@@ -387,8 +392,11 @@ function ensureBar(key: StreamKey): StreamBar {
 
 function renderStreamBar(bar: StreamBar) {
   const pct = bar.total > 0 ? Math.min(100, (bar.downloaded / bar.total) * 100) : 0;
-  bar.fill.style.width = `${pct}%`;
-  bar.pctEl.textContent = `${Math.round(pct)}%`;
+  // Monotonic: the bar fill never shrinks, even if downloaded_bytes wobbles.
+  const shown = Math.max(bar._shownPct ?? 0, pct);
+  bar._shownPct = shown;
+  bar.fill.style.width = `${shown}%`;
+  bar.pctEl.textContent = `${Math.round(shown)}%`;
   bar.sizeEl.textContent =
     bar.total > 0
       ? `${formatBytes(bar.downloaded)} / ${formatBytes(bar.total)}`
@@ -414,6 +422,7 @@ function combinedProgress(): { downloaded: number; total: number; pct: number } 
 }
 
 function resetProgressUI() {
+  maxPct = 0;
   setProgress(0);
   $('#status')!.textContent = 'Starting…';
   $('#speed')!.textContent = '—';
@@ -474,7 +483,8 @@ async function startDownload() {
       currentKey = key;
 
       const bar = ensureBar(key);
-      bar.downloaded = p.downloadedBytes ?? 0;
+      // Monotonic: downloaded bytes never decrease (guards against wobble).
+      bar.downloaded = Math.max(bar.downloaded, p.downloadedBytes ?? 0);
       bar.total = p.totalBytes ?? bar.total;
       renderStreamBar(bar);
 
@@ -495,6 +505,11 @@ async function startDownload() {
         streamBars.filter((b) => b.key === 'video' || b.key === 'audio').every((b) => b.done);
       if (merging) {
         $('#status')!.textContent = 'Finishing…';
+        progressCard.classList.add('merging');
+      } else if (combined.total === 0) {
+        // Unknown total size (e.g. live/streamed): show an indeterminate ring
+        // instead of a stuck 0%.
+        $('#status')!.textContent = 'Downloading…';
         progressCard.classList.add('merging');
       } else {
         $('#status')!.textContent = STREAM_META[key].label === 'Download'
