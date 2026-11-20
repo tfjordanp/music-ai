@@ -341,10 +341,12 @@ const STREAM_META: Record<StreamKey, { label: string; color: string }> = {
 };
 
 let streamBars: StreamBar[] = [];
+let currentKey: StreamKey | null = null;
 const streamStack = $('#stream-stack') as HTMLElement;
 
 function resetStreamStack() {
   streamBars = [];
+  currentKey = null;
   streamStack.innerHTML = '';
 }
 
@@ -392,7 +394,7 @@ function renderStreamBar(bar: StreamBar) {
       ? `${formatBytes(bar.downloaded)} / ${formatBytes(bar.total)}`
       : formatBytes(bar.downloaded);
 
-  const isDone = bar.total > 0 && bar.downloaded >= bar.total;
+  const isDone = bar.total > 0 && bar.downloaded >= bar.total * 0.999;
   if (isDone && !bar.done) {
     bar.done = true;
     bar.el.classList.add('complete');
@@ -457,6 +459,20 @@ async function startDownload() {
       // The stream (video / audio / merged) is identified natively from the
       // top-level info_dict codecs; each stream gets its own bar.
       const key: StreamKey = p.stream ?? 'unknown';
+
+      // When a new stream starts, the previous one is definitively finished —
+      // snap it to 100% even if it never emitted a final 100% event.
+      if (currentKey && currentKey !== key) {
+        const prev = streamBars.find((b) => b.key === currentKey);
+        if (prev) {
+          prev.downloaded = prev.total || prev.downloaded;
+          prev.done = true;
+          prev.el.classList.add('complete');
+          renderStreamBar(prev);
+        }
+      }
+      currentKey = key;
+
       const bar = ensureBar(key);
       bar.downloaded = p.downloadedBytes ?? 0;
       bar.total = p.totalBytes ?? bar.total;
@@ -478,7 +494,7 @@ async function startDownload() {
         hasAudio &&
         streamBars.filter((b) => b.key === 'video' || b.key === 'audio').every((b) => b.done);
       if (merging) {
-        $('#status')!.textContent = 'Merging…';
+        $('#status')!.textContent = 'Finishing…';
         progressCard.classList.add('merging');
       } else {
         $('#status')!.textContent = STREAM_META[key].label === 'Download'
@@ -490,6 +506,13 @@ async function startDownload() {
       $('#speed')!.textContent = p.speed || '—';
       $('#eta')!.textContent = p.eta || '—';
     } else if (p.status === 'finished') {
+      // Guarantee every bar is complete even if a stream never emitted a final event.
+      streamBars.forEach((b) => {
+        b.downloaded = b.total || b.downloaded;
+        b.done = true;
+        b.el.classList.add('complete');
+        renderStreamBar(b);
+      });
       setProgress(100);
       $('#status')!.textContent = 'Finishing…';
     }
