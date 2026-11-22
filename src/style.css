@@ -871,6 +871,25 @@ body {
   transform: scale(1.02);
 }
 
+/* Video surface — fills the art area, preserving aspect ratio (letterboxed). */
+.player-art video {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  background: #000;
+  border-radius: inherit;
+  z-index: 2;
+}
+.player-sheet:not(.is-video) .player-art video {
+  display: none;
+}
+.player-sheet.is-video .vinyl,
+.player-sheet.is-video .eq {
+  display: none;
+}
+
 /* Vinyl */
 .vinyl {
   width: 62%;

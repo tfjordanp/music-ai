@@ -715,12 +715,19 @@ const player = new MediaPlayer({
   onError: (msg) => toast(msg, 'error'),
 });
 
+// Mount the player's <video> element into the art area so video items render
+// their picture (audio items keep the vinyl/eq placeholder).
+const playerArt = $('#player-art')!;
+playerArt.appendChild(player.videoEl);
+
 function openPlayer(item: LibraryItem, autoplay = true) {
   player.load(item);
   $('#player-title')!.textContent = item.title;
   $('#player-sub')!.textContent = item.audioOnly ? 'Audio track' : 'Video';
-  const art = $('#player-art')!;
+  const art = playerArt;
   art.style.background = gradientFor(item.title);
+  // Show the video surface for video items; keep the vinyl/eq for audio.
+  playerSheet.classList.toggle('is-video', !item.audioOnly);
   seek.value = '0';
   $('#t-cur')!.textContent = '0:00';
   $('#t-dur')!.textContent = '0:00';

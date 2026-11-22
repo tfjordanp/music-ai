@@ -29,7 +29,10 @@ export class MediaPlayer {
     this.video = document.createElement('video');
     this.video.preload = 'metadata';
     this.video.playsInline = true;
-    this.video.style.display = 'none';
+    this.video.setAttribute('playsinline', '');
+    this.video.setAttribute('webkit-playsinline', '');
+    // Visibility is controlled by CSS (.player-sheet.is-video .player-art video),
+    // so no inline display:none here — an inline style would override the sheet.
 
     document.body.append(this.audio, this.video);
 
@@ -77,6 +80,11 @@ export class MediaPlayer {
 
   get item(): LibraryItem | null {
     return this.current;
+  }
+
+  /** The underlying <video> element, so the UI can mount it into the sheet. */
+  get videoEl(): HTMLVideoElement {
+    return this.video;
   }
 
   get isPlaying(): boolean {
