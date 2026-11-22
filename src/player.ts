@@ -28,6 +28,8 @@ export class MediaPlayer {
   private current: LibraryItem | null = null;
   private callbacks: PlayerCallbacks;
   private thumbMode: ThumbMode = 'capture';
+  private frameSeekPending = false;
+  private frameReady = false;
 
   constructor(callbacks: PlayerCallbacks = {}) {
     this.callbacks = callbacks;
@@ -37,16 +39,26 @@ export class MediaPlayer {
     this.audio.style.display = 'none';
 
     this.video = document.createElement('video');
-    this.video.preload = 'metadata';
+    // 'auto' (not 'metadata') so the decoder actually buffers frames — with
+    // 'metadata' no frame is decoded, so drawImage() grabs black.
+    this.video.preload = 'auto';
     this.video.playsInline = true;
     this.video.setAttribute('playsinline', '');
     this.video.setAttribute('webkit-playsinline', '');
     // Visibility is controlled by CSS (.player-sheet.is-video .player-art video),
     // so no inline display:none here — an inline style would override the sheet.
 
-    // When the first frame is decoded, reveal the video (fade mode) and/or
-    // capture a poster (capture mode).
-    this.video.addEventListener('loadeddata', () => this.onFirstFrame());
+    // Reveal the video (fade mode) and/or capture a poster (capture mode) once a
+    // real frame is available. loadeddata/canplay can fire before a frame is
+    // decoded on Android WebView, so we also nudge the decoder via a tiny seek.
+    this.video.addEventListener('loadeddata', () => this.ensureFrame());
+    this.video.addEventListener('canplay', () => this.ensureFrame());
+    this.video.addEventListener('seeked', () => {
+      if (this.frameSeekPending) {
+        this.frameSeekPending = false;
+        this.onFirstFrame();
+      }
+    });
 
     document.body.append(this.audio, this.video);
 
@@ -123,9 +135,30 @@ export class MediaPlayer {
     return this.thumbMode;
   }
 
+  /**
+   * Ensure a real (non-black) frame is decoded before revealing/capturing.
+   * loadeddata/canplay can fire before any frame exists on Android WebView, so
+   * we nudge the decoder with a tiny seek and wait for `seeked`.
+   */
+  private ensureFrame(): void {
+    if (this.current?.audioOnly || this.frameReady) return;
+    if (this.video.readyState < 2 || !this.video.videoWidth) return;
+    if (this.frameSeekPending) return;
+    // Seek a hair forward to force the decoder to produce a frame.
+    this.frameSeekPending = true;
+    try {
+      this.video.currentTime = 0.1;
+    } catch {
+      // If seeking fails, fall back to using whatever frame we have.
+      this.frameSeekPending = false;
+      this.onFirstFrame();
+    }
+  }
+
   /** Called when the video's first frame is decoded. */
   private onFirstFrame(): void {
     if (this.current?.audioOnly) return;
+    this.frameReady = true;
     if (this.thumbMode === 'capture') {
       this.capturePoster();
     }
@@ -146,9 +179,34 @@ export class MediaPlayer {
       const ctx = canvas.getContext('2d');
       if (!ctx) return;
       ctx.drawImage(this.video, 0, 0, w, h);
+      // Guard against an all-black frame (decoder not ready): sample pixels and
+      // skip the poster if it's essentially black, so we never show a black
+      // thumbnail — fade mode's gradient shows instead.
+      if (this.isMostlyBlack(ctx, w, h)) return;
       this.video.poster = canvas.toDataURL('image/jpeg', 0.8);
     } catch {
       /* tainted canvas / unsupported — fall back to fade behaviour */
+    }
+  }
+
+  /** True if the canvas is (almost) entirely black. */
+  private isMostlyBlack(ctx: CanvasRenderingContext2D, w: number, h: number): boolean {
+    try {
+      const step = Math.max(1, Math.floor(Math.min(w, h) / 32));
+      const data = ctx.getImageData(0, 0, w, h).data;
+      let bright = 0;
+      let total = 0;
+      for (let y = 0; y < h; y += step) {
+        for (let x = 0; x < w; x += step) {
+          const i = (y * w + x) * 4;
+          const lum = data[i] + data[i + 1] + data[i + 2];
+          if (lum > 24) bright++;
+          total++;
+        }
+      }
+      return total > 0 && bright / total < 0.02;
+    } catch {
+      return false;
     }
   }
 
@@ -160,6 +218,8 @@ export class MediaPlayer {
     // Reset the video surface so a new item re-hides until its first frame.
     this.video.classList.remove('has-frame');
     this.video.removeAttribute('poster');
+    this.frameReady = false;
+    this.frameSeekPending = false;
     // A native file path (file:// or /storage/...) can't be loaded directly by
     // the WebView (served from https://localhost). convertFileSrc rewrites it
     // into a WebView-loadable URL (https://localhost/_capacitor_file_/...).
