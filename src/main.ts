@@ -415,9 +415,15 @@ function renderStreamBar(bar: StreamBar) {
 }
 
 function combinedProgress(): { downloaded: number; total: number; pct: number } {
+  const share = ((bar: typeof streamBars[number]) => {
+    if (mode === 'audio')   return 1.0;
+    if (streamBars.some((b) => b.key === 'merged') && streamBars.length === 1) return 1.0;
+    if (bar.key === 'audio')  return 0.20;
+    return 0.80;
+  });
   const downloaded = streamBars.reduce((a, b) => a + b.downloaded, 0);
   const total = streamBars.reduce((a, b) => a + b.total, 0);
-  const pct = total > 0 ? Math.min(100, (downloaded / total) * 100) : 0;
+  const pct = streamBars.reduce((a, b) => a + (b.downloaded/b.total) * share(b), 0) * 100;
   return { downloaded, total, pct };
 }
 
@@ -484,8 +490,8 @@ async function startDownload() {
 
       const bar = ensureBar(key);
       // Monotonic: downloaded bytes never decrease (guards against wobble).
-      bar.downloaded = Math.max(bar.downloaded, p.downloadedBytes ?? 0);
-      bar.total = p.totalBytes ?? bar.total;
+      bar.downloaded = Math.min(bar.total || Infinity, Math.max(bar.downloaded, p.downloadedBytes ?? 0));
+      bar.total = bar.total || p.totalBytes || 0;
       renderStreamBar(bar);
 
       // Ring + size reflect the combined total across all streams.
