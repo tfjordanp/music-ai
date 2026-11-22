@@ -166,8 +166,10 @@ public class YtdlPlugin extends Plugin {
                 Log.d(TAG, "Download finished successfully. Title: " + title + ", Path: " + filePath);
 
                 File file = new File(filePath);
-                Uri fileUri = Uri.fromFile(file);
-                String webPath = fileUri.toString();
+                // Return the raw absolute path (not a file:// URI). The JS side
+                // runs it through Capacitor.convertFileSrc() so the WebView can
+                // actually load it (file:// is blocked in a https://localhost origin).
+                String webPath = file.getAbsolutePath();
 
                 JSObject res = new JSObject();
                 res.put("filePath", filePath);

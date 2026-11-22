@@ -574,8 +574,10 @@ async function startDownload() {
     renderLibrary(addToLibrary(item));
     toast('Download complete', 'info');
 
-    // Auto-open the player for the freshly downloaded item.
-    setTimeout(() => openPlayer(item), 650);
+    // Auto-open the player for the freshly downloaded item. Don't autoplay —
+    // a timer isn't a user gesture, so play() would be blocked. The user taps
+    // Play (a real gesture) to start.
+    setTimeout(() => openPlayer(item, false), 650);
   } catch (err) {
     const message =
       err instanceof YtdlError
@@ -713,7 +715,7 @@ const player = new MediaPlayer({
   onError: (msg) => toast(msg, 'error'),
 });
 
-function openPlayer(item: LibraryItem) {
+function openPlayer(item: LibraryItem, autoplay = true) {
   player.load(item);
   $('#player-title')!.textContent = item.title;
   $('#player-sub')!.textContent = item.audioOnly ? 'Audio track' : 'Video';
@@ -724,12 +726,13 @@ function openPlayer(item: LibraryItem) {
   $('#t-dur')!.textContent = '0:00';
 
   backdrop.hidden = false;
-  requestAnimationFrame(() => {
-    backdrop.classList.add('show');
-    playerSheet.classList.add('open');
-    playerSheet.setAttribute('aria-hidden', 'false');
-  });
-  void player.play();
+  backdrop.classList.add('show');
+  playerSheet.classList.add('open');
+  playerSheet.setAttribute('aria-hidden', 'false');
+
+  // Play synchronously inside the user gesture (a tap). Calling play() from a
+  // timer or requestAnimationFrame breaks the gesture chain and gets blocked.
+  if (autoplay) void player.play();
 }
 
 function closePlayer() {

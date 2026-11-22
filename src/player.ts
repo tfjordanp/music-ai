@@ -1,3 +1,4 @@
+import { Capacitor } from '@capacitor/core';
 import type { LibraryItem } from './library';
 
 export interface PlayerCallbacks {
@@ -56,7 +57,12 @@ export class MediaPlayer {
       });
       el.addEventListener('error', () => {
         if (el !== this.activeEl()) return;
-        this.callbacks.onError?.('Unable to play this file.');
+        const code = el.error?.code;
+        this.callbacks.onError?.(
+          code === MediaError.MEDIA_ERR_SRC_NOT_SUPPORTED
+            ? 'This file format can’t be played here.'
+            : 'Unable to play this file.'
+        );
       });
     }
   }
@@ -82,15 +88,36 @@ export class MediaPlayer {
     this.stop();
     this.current = item;
     const el = this.activeEl();
-    el.src = item.webPath;
+    // A native file path (file:// or /storage/...) can't be loaded directly by
+    // the WebView (served from https://localhost). convertFileSrc rewrites it
+    // into a WebView-loadable URL (https://localhost/_capacitor_file_/...).
+    const raw = item.filePath || item.webPath;
+    const src = /^https?:/i.test(raw) ? raw : Capacitor.convertFileSrc(raw);
+    el.src = src;
     el.load();
   }
 
   async play(): Promise<void> {
     if (!this.current) return;
+    const el = this.activeEl();
     try {
-      await this.activeEl().play();
-    } catch {
+      await el.play();
+    } catch (err) {
+      if ((err as DOMException)?.name === 'NotAllowedError') {
+        // Autoplay blocked — retry muted (always permitted), then unmute on the
+        // next user interaction.
+        el.muted = true;
+        try {
+          await el.play();
+          const unmute = () => {
+            el.muted = false;
+          };
+          document.addEventListener('pointerdown', unmute, { once: true });
+          return;
+        } catch {
+          /* fall through to error */
+        }
+      }
       this.callbacks.onError?.('Playback was blocked.');
     }
   }
