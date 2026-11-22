@@ -193,7 +193,16 @@ def download_media(url, output_dir, ffmpeg_location=None, audio_only=False, qual
             if progress_callback and d.get('status') == 'downloading':
                 total = d.get('total_bytes') or d.get('total_bytes_estimate') or 0
                 downloaded = d.get('downloaded_bytes') or 0
-                pct = (downloaded / total * 100) if total > 0 else 0
+                pct = None
+                if d.get('fragment_index') is not None and d.get('fragment_count') is not None:
+                    # If fragmenting, calculate progress based on fragments
+                    fragment_index = d.get('fragment_index')
+                    fragment_count = d.get('fragment_count')
+                    if fragment_count > 0:
+                        pct = (fragment_index / fragment_count) * 100
+
+                if pct is None:
+                    pct = (downloaded / total * 100) if total > 0 else 0
 
                 # Identify which stream is downloading from the top-level codec
                 # fields of info_dict (they flip from video -> audio mid-download).
@@ -218,6 +227,7 @@ def download_media(url, output_dir, ffmpeg_location=None, audio_only=False, qual
                         'progress': round(pct, 2),
                         'downloadedBytes': downloaded,
                         'totalBytes': total,
+                        'totalIsEstimate': d.get('total_bytes') is None,
                         'speed': d.get('_speed_str', '0KiB/s'),
                         'eta': d.get('_eta_str', '00:00'),
                         'fragmentIndex': d.get('fragment_index'),

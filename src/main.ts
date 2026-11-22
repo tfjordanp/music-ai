@@ -336,6 +336,8 @@ interface StreamBar {
   sizeEl: HTMLElement;
   done: boolean;
   _shownPct?: number;
+  totalIsEstimate?: boolean;
+  frac: number; // 0..1, sourced from YtdlProgress.progress
 }
 
 const STREAM_META: Record<StreamKey, { label: string; color: string }> = {
@@ -385,15 +387,16 @@ function ensureBar(key: StreamKey): StreamBar {
     pctEl: row.querySelector('.stream-pct') as HTMLElement,
     sizeEl: row.querySelector('.stream-size') as HTMLElement,
     done: false,
+    frac: 0,
   };
   streamBars.push(bar);
   return bar;
 }
 
 function renderStreamBar(bar: StreamBar) {
-  const pct = bar.total > 0 ? Math.min(100, (bar.downloaded / bar.total) * 100) : 0;
-  // Monotonic: the bar fill never shrinks, even if downloaded_bytes wobbles.
-  const shown = Math.max(bar._shownPct ?? 0, pct);
+  // Percentage comes straight from the native progress field (bar.frac).
+  // Monotonic: the bar fill never shrinks.
+  const shown = Math.max(bar._shownPct ?? 0, bar.frac * 100);
   bar._shownPct = shown;
   bar.fill.style.width = `${shown}%`;
   bar.pctEl.textContent = `${Math.round(shown)}%`;
@@ -402,7 +405,7 @@ function renderStreamBar(bar: StreamBar) {
       ? `${formatBytes(bar.downloaded)} / ${formatBytes(bar.total)}`
       : formatBytes(bar.downloaded);
 
-  const isDone = bar.total > 0 && bar.downloaded >= bar.total * 0.999;
+  const isDone = bar.frac >= 0.999;
   if (isDone && !bar.done) {
     bar.done = true;
     bar.el.classList.add('complete');
@@ -415,15 +418,25 @@ function renderStreamBar(bar: StreamBar) {
 }
 
 function combinedProgress(): { downloaded: number; total: number; pct: number } {
-  const share = ((bar: typeof streamBars[number]) => {
-    if (mode === 'audio')   return 1.0;
-    if (streamBars.some((b) => b.key === 'merged') && streamBars.length === 1) return 1.0;
-    if (bar.key === 'audio')  return 0.20;
-    return 0.80;
-  });
+  if (streamBars.length === 0) return { downloaded: 0, total: 0, pct: 0 };
+
+  const hasVideo = streamBars.some((b) => b.key === 'video');
+  const hasAudio = streamBars.some((b) => b.key === 'audio');
+  const twoStreams = hasVideo && hasAudio;
+
+  const share = (bar: StreamBar) => {
+    if (mode === 'audio') return 1.0;
+    // Video mode, only one stream seen so far: a lone video bar is "undecided"
+    // (audio may still arrive) → soft-cap at 80% so the ring doesn't hit 100%
+    // before audio starts. A lone merged/audio bar gets full weight.
+    if (!twoStreams) return bar.key === 'video' ? 0.80 : 1.0;
+    return bar.key === 'audio' ? 0.20 : 0.80;
+  };
+
   const downloaded = streamBars.reduce((a, b) => a + b.downloaded, 0);
   const total = streamBars.reduce((a, b) => a + b.total, 0);
-  const pct = streamBars.reduce((a, b) => a + (b.downloaded/b.total) * share(b), 0) * 100;
+  // Blend each stream's native fraction (from YtdlProgress.progress) by weight.
+  const pct = streamBars.reduce((a, b) => a + b.frac * share(b), 0) * 100;
   return { downloaded, total, pct };
 }
 
@@ -489,9 +502,12 @@ async function startDownload() {
       currentKey = key;
 
       const bar = ensureBar(key);
-      // Monotonic: downloaded bytes never decrease (guards against wobble).
-      bar.downloaded = Math.min(bar.total || Infinity, Math.max(bar.downloaded, p.downloadedBytes ?? 0));
-      bar.total = bar.total || p.totalBytes || 0;
+      // Percentage comes straight from the native progress field. Monotonic so
+      // the fill never shrinks.
+      bar.frac = Math.max(bar.frac, Math.max(0, Math.min(100, p.progress ?? 0)) / 100);
+      // Raw bytes for the size readout only — never locked or clamped.
+      bar.downloaded = p.downloadedBytes ?? bar.downloaded;
+      bar.total = p.totalBytes ?? bar.total;
       renderStreamBar(bar);
 
       // Ring + size reflect the combined total across all streams.
@@ -529,7 +545,7 @@ async function startDownload() {
     } else if (p.status === 'finished') {
       // Guarantee every bar is complete even if a stream never emitted a final event.
       streamBars.forEach((b) => {
-        b.downloaded = b.total || b.downloaded;
+        b.frac = 1;
         b.done = true;
         b.el.classList.add('complete');
         renderStreamBar(b);

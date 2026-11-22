@@ -85,6 +85,7 @@ export interface YtdlProgress {
   progress: number;
   downloadedBytes?: number;
   totalBytes?: number;
+  totalIsEstimate?: boolean;
   speed?: string;
   eta?: string;
   fragmentIndex?: number;

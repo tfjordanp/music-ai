@@ -27,4 +27,6 @@ ui
 
 android/app/src/main/jniLibs
 
-debug.json
+/debug.json
+/_debug.json
+
