@@ -157,12 +157,11 @@ public class YtdlPlugin extends Plugin {
 
 
                 PyObject resultObj = helper.callAttr("download_media", url, outputDir, ffmpegLocation, audioOnly, quality, qualitySelectionStrategy, downloadId, progressCallback);
+                var resultStr = resultObj.toString();
+                JSObject resultJSObject = new JSObject(resultStr);
 
-                PyObject filePathObj = resultObj.get("filePath");
-                String filePath = filePathObj != null ? filePathObj.toString() : "";
-
-                PyObject titleObj = resultObj.get("title");
-                String title = (titleObj != null && !titleObj.toString().equals("None")) ? titleObj.toString() : "Unknown";
+                String filePath = resultJSObject.get("filePath").toString();
+                String title = resultJSObject.get("title").toString();
 
                 Log.d(TAG, "Download finished successfully. Title: " + title + ", Path: " + filePath);
 

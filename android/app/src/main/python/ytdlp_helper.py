@@ -320,14 +320,15 @@ def download_media(url, output_dir, ffmpeg_location=None, audio_only=False, qual
 
         with yt_dlp.YoutubeDL(ydl_opts) as ydl:
             info = ydl.extract_info(url, download=True)
-            filename = ydl.prepare_filename(info)
-            title = info.get('title', 'Unknown')
+            #print(info)
+            filename = info.get('requested_downloads')[0].get('filepath') #ydl.prepare_filename(info)
+            title = info.get('title') or info.get('fulltitle')
             height = info.get('height')
-            return {
+            return json.dumps({
                 'filePath': filename,
                 'title': title,
-                'height': height if height else 'audio'
-            }
+                #'height': height if height else 'audio'
+            })
     except Exception as e:
         print(f"Error in download_media: {e}")
         traceback.print_exc()
