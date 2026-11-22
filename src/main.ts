@@ -493,6 +493,11 @@ async function startDownload() {
       if (currentKey && currentKey !== key) {
         const prev = streamBars.find((b) => b.key === currentKey);
         if (prev) {
+          // Snap the finished stream to a full bar. renderStreamBar derives the
+          // fill from `frac`, so set it (and the monotonic shown value) to 1 —
+          // otherwise the bar stays at its last partial % even though it's done.
+          prev.frac = 1;
+          prev._shownPct = 100;
           prev.downloaded = prev.total || prev.downloaded;
           prev.done = true;
           prev.el.classList.add('complete');

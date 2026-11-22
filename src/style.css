@@ -881,6 +881,14 @@ body {
   background: #000;
   border-radius: inherit;
   z-index: 2;
+  /* Hidden until the first frame is decoded (or a poster is captured), so the
+     generic media placeholder never shows stretched. The art-area gradient
+     shows through meanwhile. */
+  opacity: 0;
+  transition: opacity 0.3s var(--ease-out);
+}
+.player-art video.has-frame {
+  opacity: 1;
 }
 .player-sheet:not(.is-video) .player-art video {
   display: none;
