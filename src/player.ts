@@ -223,8 +223,23 @@ export class MediaPlayer {
     // A native file path (file:// or /storage/...) can't be loaded directly by
     // the WebView (served from https://localhost). convertFileSrc rewrites it
     // into a WebView-loadable URL (https://localhost/_capacitor_file_/...).
-    const raw = item.filePath || item.webPath;
-    const src = /^https?:/i.test(raw) ? raw : Capacitor.convertFileSrc(raw);
+    function toSafeCapacitorSrc(rawPath:string) {
+      if (!rawPath) return '';
+
+      // Strip file:// prefix if present so we only encode the filesystem path
+      const cleanPath = rawPath.replace(/^file:\/\//, '');
+
+      // Encode each folder/file name segment individually (preserves '/' slashes)
+      const encodedPath = cleanPath
+        .split('/')
+        .map(segment => encodeURIComponent(segment))
+        .join('/');
+
+      return Capacitor.convertFileSrc(encodedPath);
+    }
+    console.log('Loading media:', item.title, item.webPath, item.filePath);
+    const raw = item.webPath || item.filePath;
+    const src = /^https?:/i.test(raw) ? raw : toSafeCapacitorSrc(raw);
     el.src = src;
     el.load();
   }
