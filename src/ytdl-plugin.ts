@@ -14,8 +14,11 @@ export interface YtdlNativePlugin {
   }): Promise<{ filePath: string; webPath: string; title: string; downloadId: string; height?: string }>;
   abort(options: { downloadId: string }): Promise<void>;
   deleteFile(options: { filePath: string }): Promise<{ deleted: boolean }>;
+  shareFile(options: { filePath: string }): Promise<{ shared: boolean }>;
+  openFile(options: { filePath: string }): Promise<{ opened: boolean }>;
   addListener(eventName: 'ytdlpProgress' | 'ytdlpDownloadIdReady', listenerFunc: (event: YtdlProgress) => void): Promise<PluginListenerHandle>;
 }
+
 
 const NativeYtdl = registerPlugin<YtdlNativePlugin>('Ytdl');
 
@@ -29,7 +32,12 @@ export interface YtdlPlugin {
   }): DownloadTask;
   /** Delete a downloaded file from the device (native only; no-op on web). */
   deleteFile(options: { filePath: string }): Promise<{ deleted: boolean }>;
+  /** Share a downloaded file via the system share sheet (native only). */
+  shareFile(options: { filePath: string }): Promise<{ shared: boolean }>;
+  /** Open a downloaded file with any app via the system "Open with" chooser (native only). */
+  openFile(options: { filePath: string }): Promise<{ opened: boolean }>;
 }
+
 
 export interface DownloadTask extends EventTarget {
   result: Promise<{ filePath: string; webPath: string; title: string; height?: string }>;
@@ -254,4 +262,24 @@ export const Ytdl: YtdlPlugin = {
       return { deleted: false };
     }
   },
+  shareFile: async (options: { filePath: string }) => {
+    log('shareFile() called:', options);
+    try {
+      return await NativeYtdl.shareFile(options);
+    } catch (err) {
+      error('shareFile() failed:', err);
+      return { shared: false };
+    }
+  },
+  openFile: async (options: { filePath: string }) => {
+    log('openFile() called:', options);
+    try {
+      return await NativeYtdl.openFile(options);
+    } catch (err) {
+      error('openFile() failed:', err);
+      return { opened: false };
+    }
+  },
 };
+
+

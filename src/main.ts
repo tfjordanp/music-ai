@@ -463,8 +463,37 @@ app.innerHTML = `
     </div>
   </div>
 
+  <!-- Per-item action sheet -->
+  <div class="action-backdrop" id="action-backdrop" hidden></div>
+  <div class="action-sheet" id="action-sheet" role="dialog" aria-modal="true" aria-labelledby="action-sheet-title" hidden>
+    <div class="action-grab" aria-hidden="true"></div>
+    <h3 class="action-title" id="action-sheet-title">—</h3>
+    <div class="action-list">
+      <button class="action-item" id="action-open" type="button">
+        <span class="action-ico open" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="20" height="20"><path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5" stroke="currentColor" stroke-width="1.9" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        </span>
+        <span class="action-label">Open with…</span>
+      </button>
+      <button class="action-item" id="action-share" type="button">
+        <span class="action-ico share" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="20" height="20"><path d="M12 15V4M8 8l4-4 4 4M5 13v6a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-6" stroke="currentColor" stroke-width="1.9" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        </span>
+        <span class="action-label">Share</span>
+      </button>
+      <button class="action-item danger" id="action-delete" type="button">
+        <span class="action-ico del" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="20" height="20"><path d="M6 7h12M9 7V5h6v2M8 7l1 12h6l1-12" stroke="currentColor" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        </span>
+        <span class="action-label">Delete</span>
+      </button>
+    </div>
+    <button class="action-cancel" id="action-cancel" type="button">Cancel</button>
+  </div>
+
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
   <div class="confetti" id="confetti" aria-hidden="true"></div>
+
 
   <button class="scroll-top" id="scroll-top" type="button" aria-label="Scroll to top" hidden>
     <svg viewBox="0 0 24 24" width="22" height="22"><path d="M12 19V5M5 12l7-7 7 7" stroke="currentColor" stroke-width="2.2" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>
@@ -1317,20 +1346,21 @@ function renderLibrary(items: LibraryItem[]) {
         <span class="lib-title">${escapeHtml(item.title)}</span>
         <span class="lib-sub">${escapeHtml(sub)}</span>
       </div>
-      <button class="lib-del" aria-label="Delete">
-        <svg viewBox="0 0 24 24" width="18" height="18"><path d="M6 7h12M9 7V5h6v2M8 7l1 12h6l1-12" stroke="currentColor" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      <button class="lib-more" aria-label="More actions">
+        <svg viewBox="0 0 24 24" width="20" height="20"><circle cx="5" cy="12" r="1.8" fill="currentColor"/><circle cx="12" cy="12" r="1.8" fill="currentColor"/><circle cx="19" cy="12" r="1.8" fill="currentColor"/></svg>
       </button>
     `;
 
     row.addEventListener('click', (e) => {
-      if ((e.target as HTMLElement).closest('.lib-del')) return;
+      if ((e.target as HTMLElement).closest('.lib-more')) return;
       openPlayer(item);
     });
 
-    row.querySelector('.lib-del')!.addEventListener('click', (e) => {
+    row.querySelector('.lib-more')!.addEventListener('click', (e) => {
       e.stopPropagation();
-      openDeleteModal(item, row);
+      openActionSheet(item, row);
     });
+
 
     libList.appendChild(row);
   });
@@ -1433,6 +1463,83 @@ deleteConfirmBtn.addEventListener('click', async () => {
 $('#open-library')!.addEventListener('click', () => {
   $('#library-section')!.scrollIntoView({ behavior: 'smooth', block: 'start' });
 });
+
+/* ------------------------------------------------------------------ */
+/*  Per-item action sheet (Open with… / Share / Delete)                */
+/* ------------------------------------------------------------------ */
+
+const actionBackdrop = $('#action-backdrop') as HTMLElement;
+const actionSheet = $('#action-sheet') as HTMLElement;
+const actionTitle = $('#action-sheet-title') as HTMLElement;
+const actionOpenBtn = $('#action-open') as HTMLButtonElement;
+const actionShareBtn = $('#action-share') as HTMLButtonElement;
+const actionDeleteBtn = $('#action-delete') as HTMLButtonElement;
+const actionCancelBtn = $('#action-cancel') as HTMLButtonElement;
+
+let pendingAction: { item: LibraryItem; row: HTMLElement } | null = null;
+
+function openActionSheet(item: LibraryItem, row: HTMLElement) {
+  pendingAction = { item, row };
+  actionTitle.textContent = item.title;
+
+  actionBackdrop.hidden = false;
+  actionSheet.hidden = false;
+  requestAnimationFrame(() => {
+    actionBackdrop.classList.add('show');
+    actionSheet.classList.add('show');
+  });
+}
+
+function closeActionSheet() {
+  actionBackdrop.classList.remove('show');
+  actionSheet.classList.remove('show');
+  setTimeout(() => {
+    actionBackdrop.hidden = true;
+    actionSheet.hidden = true;
+  }, 260);
+  pendingAction = null;
+}
+
+actionCancelBtn.addEventListener('click', closeActionSheet);
+actionBackdrop.addEventListener('click', closeActionSheet);
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && !actionSheet.hidden) closeActionSheet();
+});
+
+actionOpenBtn.addEventListener('click', async () => {
+  if (!pendingAction) return;
+  const { item } = pendingAction;
+  const filePath = item.filePath || item.webPath;
+  closeActionSheet();
+  if (!filePath) {
+    toast('File path unavailable', 'error');
+    return;
+  }
+  const res = await Ytdl.openFile({ filePath });
+  if (!res.opened) toast('No app can open this file', 'error');
+});
+
+actionShareBtn.addEventListener('click', async () => {
+  if (!pendingAction) return;
+  const { item } = pendingAction;
+  const filePath = item.filePath || item.webPath;
+  closeActionSheet();
+  if (!filePath) {
+    toast('File path unavailable', 'error');
+    return;
+  }
+  const res = await Ytdl.shareFile({ filePath });
+  if (!res.shared) toast('Could not share this file', 'error');
+});
+
+actionDeleteBtn.addEventListener('click', () => {
+  if (!pendingAction) return;
+  const { item, row } = pendingAction;
+  closeActionSheet();
+  // Reuse the existing confirm-delete modal.
+  setTimeout(() => openDeleteModal(item, row), 180);
+});
+
 
 /* ------------------------------------------------------------------ */
 /*  Player                                                             */

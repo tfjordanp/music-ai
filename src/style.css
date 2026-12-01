@@ -1051,7 +1051,7 @@ body {
   font-size: 12px;
   color: var(--text-dim);
 }
-.lib-del {
+.lib-more {
   display: grid;
   place-items: center;
   width: 36px;
@@ -1064,11 +1064,12 @@ body {
   cursor: pointer;
   transition: transform 0.15s var(--ease-spring), color 0.2s, background 0.2s;
 }
-.lib-del:active {
+.lib-more:active {
   transform: scale(0.85);
-  color: #f472b6;
-  background: rgba(244, 114, 182, 0.15);
+  color: var(--accent);
+  background: rgba(124, 92, 255, 0.15);
 }
+
 
 .empty {
   display: flex;
@@ -1622,11 +1623,154 @@ body {
 }
 
 /* ------------------------------------------------------------------ */
+/*  Per-item action sheet                                              */
+/* ------------------------------------------------------------------ */
+
+.action-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 70;
+  background: rgba(6, 6, 14, 0.6);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+  opacity: 0;
+  transition: opacity 0.26s ease;
+}
+.action-backdrop.show {
+  opacity: 1;
+}
+
+.action-sheet {
+  position: fixed;
+  left: 50%;
+  bottom: 0;
+  z-index: 71;
+  width: 100%;
+  max-width: 460px;
+  transform: translate(-50%, 110%);
+  padding: 10px 16px calc(16px + env(safe-area-inset-bottom));
+  background: linear-gradient(180deg, #1a1a2e 0%, #0e0e18 100%);
+  border-radius: 26px 26px 0 0;
+  border-top: 1px solid var(--border);
+  box-shadow: 0 -20px 60px -20px rgba(0, 0, 0, 0.9);
+  transition: transform 0.42s var(--ease-spring);
+}
+.action-sheet.show {
+  transform: translate(-50%, 0);
+}
+
+.action-grab {
+  width: 44px;
+  height: 5px;
+  margin: 0 auto 14px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.25);
+}
+
+.action-title {
+  margin: 0 4px 14px;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text-dim);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.action-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.action-item {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  width: 100%;
+  padding: 14px 16px;
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  background: var(--surface);
+  color: var(--text);
+  font-size: 15px;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+  transition: transform 0.15s var(--ease-spring), background 0.2s, border-color 0.2s;
+  animation: actionIn 0.4s var(--ease-spring) both;
+}
+.action-item:nth-child(1) { animation-delay: 0.04s; }
+.action-item:nth-child(2) { animation-delay: 0.1s; }
+.action-item:nth-child(3) { animation-delay: 0.16s; }
+@keyframes actionIn {
+  from { opacity: 0; transform: translateY(12px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+.action-item:active {
+  transform: scale(0.97);
+  background: var(--surface-2);
+}
+.action-item.danger {
+  color: #fda4af;
+}
+.action-item.danger:active {
+  background: rgba(244, 63, 94, 0.15);
+  border-color: rgba(244, 63, 94, 0.4);
+}
+
+.action-ico {
+  display: grid;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  flex: 0 0 auto;
+  border-radius: 11px;
+  color: #fff;
+}
+.action-ico.open {
+  background: rgba(124, 92, 255, 0.2);
+  color: #c9bcff;
+}
+.action-ico.share {
+  background: rgba(34, 211, 238, 0.18);
+  color: #7ee7f5;
+}
+.action-ico.del {
+  background: rgba(244, 63, 94, 0.16);
+  color: #fda4af;
+}
+
+.action-label {
+  flex: 1;
+}
+
+.action-cancel {
+  width: 100%;
+  margin-top: 10px;
+  padding: 14px;
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  background: transparent;
+  color: var(--text-dim);
+  font-size: 15px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: transform 0.15s var(--ease-spring), background 0.2s, color 0.2s;
+}
+.action-cancel:active {
+  transform: scale(0.97);
+  background: var(--surface-2);
+  color: var(--text);
+}
+
+/* ------------------------------------------------------------------ */
 /*  Reduced motion                                                     */
 /* ------------------------------------------------------------------ */
 
 
 @media (prefers-reduced-motion: reduce) {
+
   *,
   *::before,
   *::after {

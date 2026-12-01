@@ -1,11 +1,16 @@
 package com.yodenquest04.musicai;
 
 import android.content.Context;
+import android.content.Intent;
 import android.net.Uri;
 import android.os.Environment;
 import android.os.Handler;
 import android.os.Looper;
 import android.util.Log;
+import android.webkit.MimeTypeMap;
+
+import androidx.core.content.FileProvider;
+
 
 import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;
@@ -315,7 +320,132 @@ public class YtdlPlugin extends Plugin {
         });
     }
 
+    /**
+     * Resolve a file path to a content:// URI via FileProvider, enforcing the
+     * same Downloads-scope safety check as deleteFile. Returns null (and rejects
+     * the call) if the path is missing, out of scope, or doesn't exist.
+     */
+    private Uri resolveShareableUri(PluginCall call, String filePath) {
+        try {
+            File downloadsDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS);
+            File target = new File(filePath).getCanonicalFile();
+            File base = downloadsDir.getCanonicalFile();
+
+            if (!target.getPath().startsWith(base.getPath() + File.separator)) {
+                Log.w(TAG, "refused (outside Downloads): " + target.getPath());
+                call.reject("Refusing to access a file outside Downloads", "OUT_OF_SCOPE");
+                return null;
+            }
+            if (!target.exists()) {
+                call.reject("File not found", "NOT_FOUND");
+                return null;
+            }
+            return FileProvider.getUriForFile(
+                    getContext(),
+                    getContext().getPackageName() + ".fileprovider",
+                    target);
+        } catch (Exception e) {
+            Log.e(TAG, "resolveShareableUri error", e);
+            call.reject(e.getMessage() != null ? e.getMessage() : "Could not resolve file", "RESOLVE_FAILED");
+            return null;
+        }
+    }
+
+    /** Best-effort MIME type from a file extension (video/audio aware). */
+    private static String mimeForPath(String path) {
+        String ext = MimeTypeMap.getFileExtensionFromUrl(path);
+        if (ext != null && !ext.isEmpty()) {
+            String mime = MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext.toLowerCase());
+            if (mime != null) return mime;
+        }
+        // Fallback by common container.
+        String lower = path.toLowerCase();
+        if (lower.endsWith(".mp4") || lower.endsWith(".mkv") || lower.endsWith(".webm") || lower.endsWith(".mov")) {
+            return "video/*";
+        }
+        if (lower.endsWith(".m4a") || lower.endsWith(".mp3") || lower.endsWith(".opus") || lower.endsWith(".ogg")) {
+            return "audio/*";
+        }
+        return "*/*";
+    }
+
+    /**
+     * Share a downloaded file with any app via the system share sheet.
+     * Resolves { shared: true } once the chooser is launched.
+     */
+    @PluginMethod
+    public void shareFile(PluginCall call) {
+        String filePath = call.getString("filePath");
+        if (filePath == null || filePath.isEmpty()) {
+            call.reject("Missing filePath", "INVALID_ARGUMENT");
+            return;
+        }
+        mainHandler.post(() -> {
+            Uri uri = resolveShareableUri(call, filePath);
+            if (uri == null) return;
+            try {
+                Intent send = new Intent(Intent.ACTION_SEND);
+                send.setType(mimeForPath(filePath));
+                send.putExtra(Intent.EXTRA_STREAM, uri);
+                send.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+
+                Intent chooser = Intent.createChooser(send, "Share");
+                chooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                getContext().startActivity(chooser);
+
+                JSObject res = new JSObject();
+                res.put("shared", true);
+                call.resolve(res);
+            } catch (Exception e) {
+                Log.e(TAG, "shareFile error", e);
+                call.reject(e.getMessage() != null ? e.getMessage() : "Share failed", "SHARE_FAILED");
+            }
+        });
+    }
+
+    /**
+     * Open a downloaded file with any app that can handle it (video player,
+     * file manager, gallery, editor…) via the system "Open with" chooser.
+     * Resolves { opened: true } once the chooser is launched.
+     */
+    @PluginMethod
+    public void openFile(PluginCall call) {
+        String filePath = call.getString("filePath");
+        if (filePath == null || filePath.isEmpty()) {
+            call.reject("Missing filePath", "INVALID_ARGUMENT");
+            return;
+        }
+        mainHandler.post(() -> {
+            Uri uri = resolveShareableUri(call, filePath);
+            if (uri == null) return;
+            try {
+                String mime = mimeForPath(filePath);
+                Intent view = new Intent(Intent.ACTION_VIEW);
+                view.setDataAndType(uri, mime);
+                view.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+
+                // If nothing can handle this type, tell the UI instead of crashing.
+                if (view.resolveActivity(getContext().getPackageManager()) == null) {
+                    call.reject("No app can open this file", "NO_APP");
+                    return;
+                }
+
+                Intent chooser = Intent.createChooser(view, "Open with");
+                chooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                getContext().startActivity(chooser);
+
+                JSObject res = new JSObject();
+                res.put("opened", true);
+                call.resolve(res);
+            } catch (Exception e) {
+                Log.e(TAG, "openFile error", e);
+                call.reject(e.getMessage() != null ? e.getMessage() : "Open failed", "OPEN_FAILED");
+            }
+        });
+    }
+
     public static String getFFmpegExecutablePath(Context context) {
+
         getFFmpegExecutablePath2(context, "ffmpeg");
         getFFmpegExecutablePath2(context, "ffprobe");
         return context.getFilesDir().getAbsolutePath();
