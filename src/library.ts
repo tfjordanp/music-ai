@@ -9,6 +9,12 @@ export interface LibraryItem {
   thumbnail?: string;
   /** Optional duration in seconds. */
   duration?: number;
+  /** File container/format, e.g. "MP4", "M4A", "WEBM". */
+  format?: string;
+  /** Video height in pixels (e.g. 1080), when known. */
+  height?: number;
+  /** Video width in pixels (e.g. 1920), when known. */
+  width?: number;
 }
 
 const STORAGE_KEY = 'musicai.library.v1';

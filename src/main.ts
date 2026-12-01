@@ -41,10 +41,16 @@ function formatTime(seconds: number): string {
   return `${m}:${s.toString().padStart(2, '0')}`;
 }
 
-/** Deterministic gradient from a string, used as placeholder album art. */
-function gradientFor(seed: string): string {
+/** Deterministic hue (0-359) from a string, used to tint audio art. */
+function hueFor(seed: string): number {
   let h = 0;
   for (let i = 0; i < seed.length; i++) h = (h * 31 + seed.charCodeAt(i)) % 360;
+  return h;
+}
+
+/** Deterministic gradient from a string, used as placeholder album art. */
+function gradientFor(seed: string): string {
+  const h = hueFor(seed);
   const h2 = (h + 60) % 360;
   return `linear-gradient(135deg, hsl(${h} 85% 55%), hsl(${h2} 85% 45%))`;
 }
@@ -57,6 +63,14 @@ function escapeHtml(str: string): string {
     '"': '&' + 'quot;',
   };
   return str.replace(/[&<>"]/g, (c) => map[c]);
+}
+
+/** Derive an uppercase container/format label from a file path (e.g. "MP4"). */
+function formatFromPath(path: string): string | undefined {
+  if (!path) return undefined;
+  const clean = path.split(/[?#]/)[0];
+  const m = clean.match(/\.([a-z0-9]{2,5})$/i);
+  return m ? m[1].toUpperCase() : undefined;
 }
 
 /**
@@ -222,6 +236,56 @@ function captureVideoThumbnail(rawPath: string): Promise<string | null> {
 
     video.src = src;
     video.load();
+  });
+}
+
+interface MediaProbe {
+  duration?: number;
+  width?: number;
+  height?: number;
+}
+
+/**
+ * Read duration + intrinsic dimensions straight from a downloaded file by
+ * loading it into a hidden media element and waiting for `loadedmetadata`.
+ * Works for audio too (dimensions come back 0). Resolves {} on failure/timeout.
+ */
+function probeMedia(rawPath: string, audioOnly: boolean): Promise<MediaProbe> {
+  return new Promise((resolve) => {
+    const src = toSafeCapacitorSrc(rawPath);
+    if (!src) return resolve({});
+
+    const el = document.createElement(audioOnly ? 'audio' : 'video') as HTMLMediaElement;
+    el.preload = 'metadata';
+    el.muted = true;
+    el.style.cssText = 'position:fixed;left:-9999px;top:0;width:1px;height:1px;opacity:0;pointer-events:none;';
+
+    let settled = false;
+    const finish = (probe: MediaProbe) => {
+      if (settled) return;
+      settled = true;
+      el.removeAttribute('src');
+      try {
+        el.load();
+      } catch {
+        /* ignore */
+      }
+      el.remove();
+      resolve(probe);
+    };
+
+    el.addEventListener('loadedmetadata', () => {
+      const duration = Number.isFinite(el.duration) && el.duration > 0 ? el.duration : undefined;
+      const v = el as HTMLVideoElement;
+      const width = v.videoWidth || undefined;
+      const height = v.videoHeight || undefined;
+      finish({ duration, width, height });
+    });
+    el.addEventListener('error', () => finish({}));
+    setTimeout(() => finish({}), 6000);
+
+    el.src = src;
+    el.load();
   });
 }
 
@@ -753,13 +817,15 @@ async function startDownload() {
     burstConfetti();
 
     const audioOnly = mode === 'audio';
+    const mediaPath = result.filePath || result.webPath;
     // For videos, grab a real preview frame so the library shows a thumbnail
-    // instead of a gradient. Audio items keep the gradient look.
+    // instead of a gradient. Audio items keep the vinyl look.
     let thumbnail: string | undefined;
     if (!audioOnly) {
-      thumbnail =
-        (await captureVideoThumbnail(result.filePath || result.webPath)) ?? undefined;
+      thumbnail = (await captureVideoThumbnail(mediaPath)) ?? undefined;
     }
+    // Read duration + resolution straight from the downloaded file.
+    const probe = await probeMedia(mediaPath, audioOnly);
 
     const item: LibraryItem = {
       id: makeId(),
@@ -769,6 +835,10 @@ async function startDownload() {
       audioOnly,
       createdAt: Date.now(),
       thumbnail,
+      format: formatFromPath(mediaPath),
+      duration: probe.duration,
+      width: probe.width,
+      height: probe.height ?? (result.height ? Number(result.height) || undefined : undefined),
     };
     renderLibrary(addToLibrary(item));
     toast('Download complete', 'info');
@@ -850,19 +920,52 @@ function renderLibrary(items: LibraryItem[]) {
     row.className = 'lib-item';
     row.style.animationDelay = `${Math.min(index * 60, 400)}ms`;
     row.dataset.id = item.id;
-    // Videos with a captured preview show the real frame; audio (and videos
-    // whose capture failed) keep the gradient + play icon.
-    const artInner = item.thumbnail
-      ? `<img class="lib-thumb" src="${item.thumbnail}" alt="" loading="lazy" />`
-      : `<svg viewBox="0 0 24 24" width="20" height="20"><path d="M8 5v14l11-7z" fill="currentColor"/></svg>`;
-    const artStyle = item.thumbnail ? '' : ` style="background:${gradientFor(item.title)}"`;
+
+    // Build the art tile:
+    //  - video with a captured frame → real thumbnail
+    //  - audio → vinyl record + mini equalizer (music look & feel)
+    //  - video without a frame → gradient + play icon
+    let artClass = 'lib-art';
+    let artStyle = '';
+    let artInner = '';
+    if (item.thumbnail) {
+      artClass += ' has-thumb';
+      artInner = `<img class="lib-thumb" src="${item.thumbnail}" alt="" loading="lazy" />`;
+    } else if (item.audioOnly) {
+      artClass += ' audio';
+      artStyle = ` style="--art-hue:${hueFor(item.title)}"`;
+      artInner = `
+        <span class="vinyl-mini" aria-hidden="true"></span>
+        <span class="eq-mini" aria-hidden="true">
+          <span></span><span></span><span></span><span></span>
+        </span>`;
+    } else {
+      artStyle = ` style="background:${gradientFor(item.title)}"`;
+      artInner = `<svg viewBox="0 0 24 24" width="20" height="20"><path d="M8 5v14l11-7z" fill="currentColor"/></svg>`;
+    }
+
+    // Subtitle: the type is obvious from the art, so show useful, non-repetitive
+    // info instead.
+    //  - Audio: format (varies: M4A/WEBM/OPUS…) + duration.
+    //  - Video: resolution (W×H, else Hp); fall back to the format (MP4) when
+    //    resolution is unknown. Never the word "Video".
+    const fmt = item.format || formatFromPath(item.filePath || item.webPath);
+    const dur = item.duration ? formatTime(item.duration) : '';
+    let sub: string;
+    if (item.audioOnly) {
+      sub = ['♪ ' + (fmt || 'Audio'), dur].filter(Boolean).join(' · ');
+    } else {
+      const res = item.width && item.height ? `${item.width}×${item.height}` : item.height ? `${item.height}p` : '';
+      sub = res || fmt || '';
+    }
+
     row.innerHTML = `
-      <div class="lib-art${item.thumbnail ? ' has-thumb' : ''}"${artStyle}>
+      <div class="${artClass}"${artStyle}>
         ${artInner}
       </div>
       <div class="lib-text">
         <span class="lib-title">${escapeHtml(item.title)}</span>
-        <span class="lib-sub">${item.audioOnly ? 'Audio' : 'Video'} · ${new Date(item.createdAt).toLocaleDateString()}</span>
+        <span class="lib-sub">${escapeHtml(sub)}</span>
       </div>
       <button class="lib-del" aria-label="Delete">
         <svg viewBox="0 0 24 24" width="18" height="18"><path d="M6 7h12M9 7V5h6v2M8 7l1 12h6l1-12" stroke="currentColor" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>
@@ -1004,27 +1107,46 @@ window.addEventListener('pointerup', (e) => {
 
 renderLibrary(loadLibrary());
 
-// Backfill previews for video items downloaded before thumbnails existed.
-// Runs in the background, one at a time, and re-renders as each lands.
-(async function backfillThumbnails() {
+// Backfill metadata for items downloaded before thumbnails/duration/resolution
+// existed. Runs in the background, one at a time, and re-renders as each lands.
+(async function backfillMedia() {
   const items = loadLibrary();
-  const missing = items.filter((i) => !i.audioOnly && !i.thumbnail);
+  const needsWork = (i: LibraryItem) =>
+    (!i.audioOnly && !i.thumbnail) || !i.duration || (!i.audioOnly && !i.height);
+  const missing = items.filter(needsWork);
   if (missing.length === 0) return;
 
-  let changed = false;
   for (const item of missing) {
-    const thumb = await captureVideoThumbnail(item.filePath || item.webPath);
-    if (!thumb) continue;
+    const path = item.filePath || item.webPath;
+    const thumb =
+      !item.audioOnly && !item.thumbnail ? await captureVideoThumbnail(path) : null;
+    const probe = await probeMedia(path, item.audioOnly);
+
     // Re-read the library so we don't clobber concurrent edits (deletes).
     const current = loadLibrary();
     const target = current.find((i) => i.id === item.id);
     if (!target) continue;
-    target.thumbnail = thumb;
-    saveLibrary(current);
-    changed = true;
-    renderLibrary(current);
-  }
-  if (changed) {
-    /* already re-rendered per item */
+
+    let changed = false;
+    if (thumb && !target.thumbnail) {
+      target.thumbnail = thumb;
+      changed = true;
+    }
+    if (probe.duration && !target.duration) {
+      target.duration = probe.duration;
+      changed = true;
+    }
+    if (probe.width && !target.width) {
+      target.width = probe.width;
+      changed = true;
+    }
+    if (probe.height && !target.height) {
+      target.height = probe.height;
+      changed = true;
+    }
+    if (changed) {
+      saveLibrary(current);
+      renderLibrary(current);
+    }
   }
 })();

@@ -787,6 +787,60 @@ body {
   filter: drop-shadow(0 1px 3px rgba(0, 0, 0, 0.7));
   pointer-events: none;
 }
+/* Audio art — vinyl record + mini equalizer, tinted by the item's hue. */
+.lib-art.audio {
+  background:
+    radial-gradient(circle at 30% 25%, hsl(var(--art-hue, 260) 80% 60% / 0.55), transparent 60%),
+    linear-gradient(135deg, hsl(var(--art-hue, 260) 70% 22%), hsl(calc(var(--art-hue, 260) + 40) 70% 14%));
+}
+.lib-art.audio .vinyl-mini {
+  position: absolute;
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  background:
+    radial-gradient(circle at center, hsl(var(--art-hue, 260) 85% 60%) 0 22%, transparent 23%),
+    repeating-radial-gradient(circle at center, #0c0c12 0 1.5px, #1c1c26 1.5px 3px);
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.12), inset 0 0 8px rgba(0, 0, 0, 0.8);
+  animation: spin 5s linear infinite;
+}
+.lib-art.audio .vinyl-mini::after {
+  content: '';
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 4px;
+  height: 4px;
+  transform: translate(-50%, -50%);
+  border-radius: 50%;
+  background: #0a0a12;
+}
+.lib-art.audio .eq-mini {
+  position: absolute;
+  right: 4px;
+  bottom: 4px;
+  z-index: 1;
+  display: flex;
+  align-items: flex-end;
+  gap: 2px;
+  height: 14px;
+  padding: 2px 3px;
+  border-radius: 5px;
+  background: rgba(0, 0, 0, 0.45);
+  backdrop-filter: blur(4px);
+}
+.lib-art.audio .eq-mini span {
+  width: 2.5px;
+  height: 4px;
+  border-radius: 1px;
+  background: hsl(var(--art-hue, 260) 90% 70%);
+  animation: eqBar 0.9s ease-in-out infinite;
+}
+.lib-art.audio .eq-mini span:nth-child(1) { animation-delay: 0s; }
+.lib-art.audio .eq-mini span:nth-child(2) { animation-delay: 0.15s; }
+.lib-art.audio .eq-mini span:nth-child(3) { animation-delay: 0.3s; }
+.lib-art.audio .eq-mini span:nth-child(4) { animation-delay: 0.45s; }
+
 .lib-text {
   flex: 1;
   min-width: 0;
