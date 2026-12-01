@@ -122,6 +122,11 @@ function captureVideoThumbnail(rawPath: string): Promise<string | null> {
     let settled = false;
     let seekPending = false;
     let drew = false;
+    let started = false;
+    // Seek positions to try, in order. A black frame at 0.1s is usually just a
+    // fade-in/intro, so we retry deeper into the clip before giving up.
+    let targets: number[] = [];
+    let targetIdx = 0;
 
     const finish = (result: string | null) => {
       if (settled) return;
@@ -137,7 +142,7 @@ function captureVideoThumbnail(rawPath: string): Promise<string | null> {
     };
 
     const draw = () => {
-      if (drew) return;
+      if (drew || settled) return;
       try {
         const w = video.videoWidth;
         const h = video.videoHeight;
@@ -153,9 +158,9 @@ function captureVideoThumbnail(rawPath: string): Promise<string | null> {
         const ctx = canvas.getContext('2d');
         if (!ctx) return finish(null);
         ctx.drawImage(video, 0, 0, cw, ch);
-        // Skip an all-black frame (decoder not ready) so we never store a black
-        // thumbnail — the gradient shows instead.
-        if (isMostlyBlack(ctx, cw, ch)) return finish(null);
+        // All-black frame (fade-in / decoder not ready): try the next seek
+        // position instead of giving up immediately.
+        if (isMostlyBlack(ctx, cw, ch)) return tryNext();
         drew = true;
         finish(canvas.toDataURL('image/jpeg', 0.7));
       } catch {
@@ -164,22 +169,45 @@ function captureVideoThumbnail(rawPath: string): Promise<string | null> {
       }
     };
 
+    // Seek to the next target position and draw on `seeked`. When targets are
+    // exhausted, give up (gradient fallback).
+    const tryNext = () => {
+      if (settled || drew) return;
+      if (targetIdx >= targets.length) return finish(null);
+      seekPending = true;
+      try {
+        video.currentTime = targets[targetIdx++];
+      } catch {
+        seekPending = false;
+        tryNext();
+      }
+    };
+
+    // Build the seek targets once metadata (duration) is known.
+    const start = () => {
+      if (started || settled) return;
+      if (video.readyState < 1) return;
+      started = true;
+      const dur = Number.isFinite(video.duration) && video.duration > 0 ? video.duration : 0;
+      const raw = [0.1, Math.min(5, dur || 5), dur ? dur * 0.5 : 0];
+      // Clamp to [0, dur] and drop near-duplicates (e.g. very short clips).
+      targets = raw
+        .map((t) => Math.max(0, dur ? Math.min(t, dur) : t))
+        .filter((t, i, a) => i === 0 || Math.abs(t - a[i - 1]) > 0.25);
+      tryNext();
+    };
+
     // Ensure a real (non-black) frame is decoded before drawing. loadeddata /
-    // canplay can fire before any frame exists on Android WebView, so nudge the
-    // decoder with a tiny seek and draw on `seeked`.
+    // canplay can fire before any frame exists on Android WebView, so we seek
+    // (which forces the decoder to produce a frame) and draw on `seeked`.
     const ensureFrame = () => {
       if (settled || drew) return;
       if (video.readyState < 2 || !video.videoWidth) return;
       if (seekPending) return;
-      seekPending = true;
-      try {
-        video.currentTime = 0.1;
-      } catch {
-        seekPending = false;
-        draw();
-      }
+      start();
     };
 
+    video.addEventListener('loadedmetadata', start);
     video.addEventListener('loadeddata', ensureFrame);
     video.addEventListener('canplay', ensureFrame);
     video.addEventListener('seeked', () => {
