@@ -127,6 +127,19 @@ function download(options: {
   let settled = false;
   // Captured so abort() can reject the result promise immediately.
   let rejectRef: ((reason?: unknown) => void) | undefined;
+  // Set when the user cancels before the native downloadId has reached JS.
+  // The native abort is id-scoped, so we must defer it until the id is known
+  // (otherwise the cancel would be a silent no-op and the file would still
+  // download). Flushed as soon as the id arrives.
+  let abortRequested = false;
+  const flushPendingAbort = () => {
+    if (!abortRequested || !downloadIdG) return;
+    abortRequested = false;
+    void NativeYtdl.abort({ downloadId: downloadIdG }).catch((err) =>
+      error('Deferred NativeYtdl.abort() failed:', err)
+    );
+  };
+
 
   const resultPromise = new Promise<{ filePath: string; webPath: string; title: string; height?: string }>(async (resolve, reject) => {
     rejectRef = reject;
@@ -134,17 +147,24 @@ function download(options: {
       //log('Attaching ytdlpProgress listener...');
       listenerHandle2 = await NativeYtdl.addListener('ytdlpDownloadIdReady', ({downloadId}: any) => {
         downloadIdG = downloadId;
-        //log('Received downloadId from native plugin:', downloadIdG);
+        // If the user cancelled before the id arrived, fire the deferred abort
+        // now that we know which download to stop.
+        flushPendingAbort();
       });
 
+
       listenerHandle = await NativeYtdl.addListener('ytdlpProgress', (data: any) => {
-        //log('RAW progress event:', data, '| downloadIdG:', downloadIdG);
-        //if (data.downloadId === downloadIdG) {
-          const event = new CustomEvent('progress', { detail: data });
-          //console.log(data);
-          eventTarget.dispatchEvent(event);
-        //}
+        // Only forward progress that belongs to THIS task. The native layer
+        // tags every event with its downloadId; if two downloads ever overlap
+        // (e.g. a fast retry while the old one is still unwinding), this keeps
+        // each task's UI stream isolated. Before the id arrives we let events
+        // through (downloadIdG is undefined) so the very first progress tick
+        // isn't dropped.
+        if (downloadIdG && data?.downloadId && data.downloadId !== downloadIdG) return;
+        const event = new CustomEvent('progress', { detail: data });
+        eventTarget.dispatchEvent(event);
       });
+
 
 
       log('Invoking NativeYtdl.download()...');
@@ -152,7 +172,13 @@ function download(options: {
       downloadIdG = res.downloadId;
       log('NativeYtdl.download() succeeded, downloadId:', downloadIdG);
 
+      // If the user cancelled before the id arrived and the id event was missed
+      // or delayed, flush the deferred abort now that we have the id. Without
+      // this, a cancel could be stranded and the file would still complete.
+      flushPendingAbort();
+
       if (settled) return;
+
       settled = true;
       resolve({
         filePath: res.filePath,
@@ -185,19 +211,28 @@ function download(options: {
   task.abort = async () => {
     log('abort() called. downloadId:', downloadIdG);
     // Reject locally right away so the UI reacts instantly, regardless of how
-    // long the native side takes to unwind. The native abort uses a global flag
-    // (not the id), so it works even if downloadIdG hasn't arrived yet.
+    // long the native side takes to unwind.
     if (!settled) {
       settled = true;
       rejectRef?.(new YtdlError('Download cancelled', 'ABORTED'));
     }
+    // The native abort is id-scoped. If the id hasn't reached JS yet, defer the
+    // native cancel until it does (flushPendingAbort runs from the id listener
+    // and after download() resolves). Otherwise the cancel would be a silent
+    // no-op and the file would still download.
+    if (!downloadIdG) {
+      abortRequested = true;
+      log('abort() deferred until downloadId arrives.');
+      return;
+    }
     try {
-      await NativeYtdl.abort({ downloadId: downloadIdG ?? '' });
+      await NativeYtdl.abort({ downloadId: downloadIdG });
       log('NativeYtdl.abort() completed.');
     } catch (err) {
       error('NativeYtdl.abort() failed:', err);
     }
   };
+
 
   return task;
 }

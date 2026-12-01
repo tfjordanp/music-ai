@@ -249,14 +249,28 @@ def _classify_error(e):
     return ("OTHER_ERROR", msg)
 
 
-# Active download tasks tracking for cancellation
+# Active download tasks tracking for cancellation.
+# Maps download_id -> threading.Event. Each run owns its own abort event so a
+# cancel targets exactly one download and can never leak into a newer run.
 active_downloads = {}
 download_lock = threading.Lock()
 
 
-# Global abort signal. The UI runs a single download at a time, so a single
-# flag is enough — cancel no longer depends on the download_id reaching JS.
-_abort_event = threading.Event()
+def _get_abort_event(download_id):
+    """Return the abort Event for a download, creating it if needed.
+
+    Falls back to a throwaway Event when no id is supplied (shouldn't happen in
+    practice) so the hooks always have something to check.
+    """
+    if not download_id:
+        return threading.Event()
+    with download_lock:
+        ev = active_downloads.get(download_id)
+        if ev is None:
+            ev = threading.Event()
+            active_downloads[download_id] = ev
+        return ev
+
 
 def get_info(url):
     try:
@@ -298,22 +312,26 @@ def get_info(url):
 
 def download_media(url, output_dir, ffmpeg_location=None, audio_only=False, quality='best', quality_selection_strategy='right-first', download_id=None, progress_callback=None):
     FFmpegPostProcessor._ffmpeg_location.set(ffmpeg_location)
-    # Fresh download: clear any stale abort request from a previous run.
-    _abort_event.clear()
+    # Each run owns its own abort Event, keyed by download_id. This means a
+    # cancel targets exactly one download and can never leak into a newer run
+    # (the old global flag could resurrect a cancelled download or kill a fresh
+    # one). The event is created here and removed in `finally`.
+    abort_event = _get_abort_event(download_id)
     try:
         # Bail out immediately if the user already cancelled before we started.
-        if _abort_event.is_set():
+        if abort_event.is_set():
             raise Exception("ABORTED")
         if audio_only:
+
             outtmpl = os.path.join(output_dir, '%(title)s [%(id)s] [audio].%(ext)s')
         else:
             outtmpl = os.path.join(output_dir, '%(title)s [%(id)s] [%(height)sp].%(ext)s')
 
         def progress_hook(d):
-            # Global abort flag — independent of download_id so cancel works
-            # even before the id has reached the JS layer.
-            if _abort_event.is_set():
+            # Per-download abort flag — only this run's cancel can stop it.
+            if abort_event.is_set():
                 raise Exception("ABORTED")
+
 
             print(f"[PROGRESS] status={d.get('status')}")
 
@@ -416,8 +434,9 @@ def download_media(url, output_dir, ffmpeg_location=None, audio_only=False, qual
         # Postprocessor hook: fires around the ffmpeg merge, where no download
         # progress events occur. Lets cancel take effect during the merge too.
         def postprocessor_hook(d):
-            if _abort_event.is_set():
+            if abort_event.is_set():
                 raise Exception("ABORTED")
+
 
         ydl_opts = {
             'format': format_spec,
@@ -448,14 +467,25 @@ def download_media(url, output_dir, ffmpeg_location=None, audio_only=False, qual
                 ydl_opts['ffmpeg_location'] = ffmpeg_location
                 print(f"Using native execution folder at: {ffmpeg_location}")
 
-        if download_id:
-            with download_lock:
-                active_downloads[download_id] = {'aborted': False}
+        # NOTE: the abort Event is already registered in active_downloads by
+        # _get_abort_event() above — do NOT overwrite it here (that would
+        # replace the Event with a dict and break cancellation).
 
         with yt_dlp.YoutubeDL(ydl_opts) as ydl:
             info = ydl.extract_info(url, download=True)
             #print(info)
-            filename = info.get('requested_downloads')[0].get('filepath') #ydl.prepare_filename(info)
+            # Prefer the actual downloaded file path; fall back to the prepared
+            # filename when requested_downloads is absent (some extractors /
+            # playlist edge cases), so we never crash on a missing key.
+            filename = None
+            requested = info.get('requested_downloads') or []
+            if requested and isinstance(requested, list):
+                filename = requested[0].get('filepath')
+            if not filename:
+                try:
+                    filename = ydl.prepare_filename(info)
+                except Exception:
+                    filename = info.get('_filename') or info.get('filepath')
             title = info.get('title') or info.get('fulltitle')
             height = info.get('height')
             return json.dumps({
@@ -466,10 +496,10 @@ def download_media(url, output_dir, ffmpeg_location=None, audio_only=False, qual
     except Exception as e:
         print(f"Error in download_media: {e}")
         traceback.print_exc()
-        # If the global abort flag is set, surface a clean ABORTED error so the
+        # If this run's abort flag is set, surface a clean ABORTED error so the
         # Java layer can map it to the ABORTED code regardless of how yt-dlp
         # wrapped the original exception.
-        if _abort_event.is_set():
+        if abort_event.is_set():
             raise YtdlDownloadError("ABORTED", "Cancelled")
         # Already-classified errors pass straight through.
         if isinstance(e, YtdlDownloadError):
@@ -483,8 +513,22 @@ def download_media(url, output_dir, ffmpeg_location=None, audio_only=False, qual
                 active_downloads.pop(download_id, None)
 
 def cancel_download(download_id=None):
-    # The download_id is accepted for compatibility/logging but ignored: a
-    # single global flag cancels the (single) active download immediately,
-    # even if the id never reached the JS layer.
+    # Cancel exactly one download by id. If no id is supplied (legacy callers),
+    # fall back to cancelling every active download so behaviour is still sane.
     print(f"[CANCEL] abort requested (download_id={download_id})")
-    _abort_event.set()
+    with download_lock:
+        if download_id:
+            ev = active_downloads.get(download_id)
+            if ev is not None:
+                ev.set()
+            else:
+                # The run may not have registered yet — create a pre-set event
+                # so download_media() sees the abort immediately on entry.
+                ev = threading.Event()
+                ev.set()
+                active_downloads[download_id] = ev
+        else:
+            for ev in active_downloads.values():
+                ev.set()
+
+

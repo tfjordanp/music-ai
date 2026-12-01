@@ -516,7 +516,7 @@ type Quality = 'best' | 1080 | 720 | 480 | 360;
 
 let mode: Mode = 'audio';
 let quality: Quality = 'best';
-let activeTask: DownloadTask | null = null;
+
 
 const urlInput = $('#url') as HTMLInputElement;
 const clearBtn = $('#clear') as HTMLButtonElement;
@@ -741,6 +741,51 @@ const dismissBtn = $('#dismiss') as HTMLButtonElement;
 const errorDetail = $('#error-detail') as HTMLElement;
 const errorDetailBody = $('#error-detail-body') as HTMLElement;
 
+/* ------------------------------------------------------------------ */
+/*  Download state machine                                             */
+/* ------------------------------------------------------------------ */
+
+/**
+ * Single source of truth for the download flow. Every async continuation and
+ * timer checks `runId` against `currentRunId` before touching the DOM, so a
+ * stale timer from a previous run can never mutate a newer run's UI.
+ *
+ *   idle ──start──▶ downloading ──result──▶ finalizing ──▶ done
+ *                      │                        │
+ *                      ├─abort──▶ cancelled      └─(probe/thumbnail)
+ *                      └─error──▶ error
+ */
+type DownloadPhase = 'idle' | 'downloading' | 'finalizing' | 'done' | 'cancelled' | 'error';
+
+interface DownloadState {
+  phase: DownloadPhase;
+  runId: number;
+  /** Snapshot of the options captured at start (so mid-flight toggles don't
+   *  corrupt the saved item). */
+  mode: Mode;
+  quality: Quality;
+  task: DownloadTask | null;
+}
+
+let currentRunId = 0;
+let dlState: DownloadState = {
+  phase: 'idle',
+  runId: 0,
+  mode: 'audio',
+  quality: 'best',
+  task: null,
+};
+
+/** True while a run is in flight (downloading or finalizing). */
+function isBusy(): boolean {
+  return dlState.phase === 'downloading' || dlState.phase === 'finalizing';
+}
+
+/** True if `runId` is still the active run. */
+function isCurrentRun(runId: number): boolean {
+  return runId === currentRunId;
+}
+
 /** Reset the card to a clean "downloading" state (clears cancel/error/done). */
 function resetProgressUI() {
   maxPct = 0;
@@ -750,7 +795,7 @@ function resetProgressUI() {
   $('#eta')!.textContent = '—';
   $('#size')!.textContent = '—';
   resetStreamStack();
-  progressCard.classList.remove('cancelling', 'error', 'done', 'merging');
+  progressCard.classList.remove('cancelling', 'cancelled', 'error', 'done', 'merging', 'shake');
   cancelBtn.hidden = false;
   cancelBtn.disabled = false;
   cancelBtn.textContent = 'Cancel';
@@ -776,7 +821,7 @@ function enterCancellingState() {
 }
 
 /** Calm "cancelled" end-state — neutral, not an error. */
-function enterCancelledState() {
+function enterCancelledState(runId: number) {
   progressCard.classList.remove('cancelling');
   progressCard.classList.add('cancelled');
   $('#status')!.textContent = 'Cancelled';
@@ -784,8 +829,10 @@ function enterCancelledState() {
   retryBtn.hidden = true;
   dismissBtn.hidden = true;
   setTimeout(() => {
+    if (!isCurrentRun(runId)) return;
     progressCard.classList.remove('show');
     setTimeout(() => {
+      if (!isCurrentRun(runId)) return;
       progressCard.hidden = true;
       progressCard.classList.remove('cancelled');
     }, 300);
@@ -811,6 +858,7 @@ function enterErrorState(headline: string, detail: string) {
   void progressCard.offsetWidth;
   progressCard.classList.add('shake');
 }
+
 
 /* ------------------------------------------------------------------ */
 /*  URL pre-validation                                                 */
@@ -942,27 +990,41 @@ async function startDownload() {
     return;
   }
 
-  const url = check.url;
-  if (activeTask) return;
+  // Guard against double-start (rapid taps / Retry + Download). Checked
+  // synchronously BEFORE any await so two calls can't both slip through.
+  if (isBusy()) return;
 
+  const url = check.url;
+
+  // Snapshot the options now — a mid-flight Audio/Video toggle must not change
+  // what we save for this run.
+  const runMode = mode;
+  const runQuality = quality;
+  const runId = ++currentRunId;
+
+  dlState = { phase: 'downloading', runId, mode: runMode, quality: runQuality, task: null };
 
   resetProgressUI();
   progressCard.hidden = false;
-  progressCard.classList.remove('done');
-  requestAnimationFrame(() => progressCard.classList.add('show'));
+  requestAnimationFrame(() => {
+    if (isCurrentRun(runId)) progressCard.classList.add('show');
+  });
   downloadBtn.classList.add('loading');
   downloadBtn.disabled = true;
 
   const task = Ytdl.download({
     url,
-    audioOnly: mode === 'audio',
-    quality: mode === 'audio' ? undefined : quality,
+    audioOnly: runMode === 'audio',
+    quality: runMode === 'audio' ? undefined : runQuality,
   });
-  activeTask = task;
+  dlState.task = task;
 
   const onProgress = (e: Event) => {
+    // Ignore late events from a superseded/cancelled run.
+    if (!isCurrentRun(runId) || dlState.phase !== 'downloading') return;
     const p = (e as CustomEvent<YtdlProgress>).detail;
     if (p.status === 'downloading') {
+
       // The stream (video / audio / merged) is identified natively from the
       // top-level info_dict codecs; each stream gets its own bar.
       const key: StreamKey = p.stream ?? 'unknown';
@@ -1042,12 +1104,23 @@ async function startDownload() {
 
   try {
     const result = await task.result;
+    // The native promise resolved — we're past the point of no return. If the
+    // run was superseded (shouldn't happen, but be safe), bail without touching
+    // the UI.
+    if (!isCurrentRun(runId)) return;
+
+    // Enter the finalizing phase: result is in hand, but we still need to
+    // capture a thumbnail + probe metadata. Cancel is no longer meaningful here.
+    dlState.phase = 'finalizing';
     setProgress(100);
     $('#status')!.textContent = 'Done!';
     progressCard.classList.add('done');
+    // Hide the cancel affordance — aborting a resolved task is a no-op and
+    // would otherwise leave the card stuck on "Cancelling…".
+    cancelBtn.hidden = true;
     burstConfetti();
 
-    const audioOnly = mode === 'audio';
+    const audioOnly = runMode === 'audio';
     const mediaPath = result.filePath || result.webPath;
     // For videos, grab a real preview frame so the library shows a thumbnail
     // instead of a gradient. Audio items keep the vinyl look.
@@ -1057,6 +1130,9 @@ async function startDownload() {
     }
     // Read duration + resolution straight from the downloaded file.
     const probe = await probeMedia(mediaPath, audioOnly);
+
+    // A newer run may have started while we were probing — don't clobber it.
+    if (!isCurrentRun(runId)) return;
 
     const item: LibraryItem = {
       id: makeId(),
@@ -1071,56 +1147,81 @@ async function startDownload() {
       width: probe.width,
       height: probe.height ?? (result.height ? Number(result.height) || undefined : undefined),
     };
+    // Mark the run done BEFORE rendering, so the collapse timer scheduled in
+    // `finally` is guaranteed even if renderLibrary/toast were to throw.
+    dlState.phase = 'done';
     renderLibrary(addToLibrary(item));
     toast('Download complete', 'info');
 
     // Auto-open the player for the freshly downloaded item. Don't autoplay —
+
     // a timer isn't a user gesture, so play() would be blocked. The user taps
-    // Play (a real gesture) to start.
-    setTimeout(() => openPlayer(item, false), 650);
+    // Play (a real gesture) to start. Guard against the item being deleted or a
+    // new run starting before the timer fires.
+    setTimeout(() => {
+      if (!isCurrentRun(runId)) return;
+      if (!loadLibrary().some((i) => i.id === item.id)) return;
+      openPlayer(item, false);
+    }, 650);
   } catch (err) {
+    if (!isCurrentRun(runId)) return;
     if (err instanceof YtdlError && err.code === 'ABORTED') {
       // User cancel — neutral end-state, not an error.
-      enterCancelledState();
+      dlState.phase = 'cancelled';
+      enterCancelledState(runId);
     } else {
+      dlState.phase = 'error';
       const { headline, detail } = friendlyError(err);
       enterErrorState(headline, detail);
     }
   } finally {
-    activeTask = null;
-    downloadBtn.classList.remove('loading');
-    downloadBtn.disabled = false;
-    // Collapse the progress card shortly after success.
-    if (progressCard.classList.contains('done')) {
-      setTimeout(() => {
-        progressCard.classList.remove('show');
-        setTimeout(() => (progressCard.hidden = true), 300);
-      }, 1400);
+    // Only clear the task if this run is still the active one — a newer run
+    // owns its own task.
+    if (isCurrentRun(runId)) {
+      dlState.task = null;
+      downloadBtn.classList.remove('loading');
+      downloadBtn.disabled = false;
+      // Collapse the progress card shortly after success.
+      if (dlState.phase === 'done') {
+        setTimeout(() => {
+          if (!isCurrentRun(runId)) return;
+          progressCard.classList.remove('show');
+          setTimeout(() => {
+            if (!isCurrentRun(runId)) return;
+            progressCard.hidden = true;
+          }, 300);
+        }, 1400);
+      }
     }
   }
 }
 
 // Cancel: optimistic — react instantly, then abort (which rejects locally).
+// Only valid while actually downloading; in the finalizing phase the task has
+// already resolved and abort is a no-op.
 cancelBtn.addEventListener('click', () => {
-  if (!activeTask) return;
+  if (dlState.phase !== 'downloading' || !dlState.task) return;
   enterCancellingState();
-  void activeTask.abort();
+  void dlState.task.abort();
 });
 
-// Retry: re-run the same URL/mode/quality.
+// Retry: re-run the same URL/mode/quality. Only from a terminal state.
 retryBtn.addEventListener('click', () => {
-  if (activeTask) return;
+  if (isBusy()) return;
   void startDownload();
 });
 
 // Dismiss: collapse the error card.
 dismissBtn.addEventListener('click', () => {
+  const runId = currentRunId;
   progressCard.classList.remove('show');
   setTimeout(() => {
+    if (!isCurrentRun(runId)) return;
     progressCard.hidden = true;
     progressCard.classList.remove('error', 'shake');
   }, 300);
 });
+
 
 // Toggle the collapsible error detail.
 $('#error-detail-toggle')!.addEventListener('click', () => {
@@ -1391,11 +1492,16 @@ function openPlayer(item: LibraryItem, autoplay = true) {
 
 function closePlayer() {
   player.pause();
+  // Clear any in-progress swipe transform so the sheet doesn't reopen offset.
+  dragging = false;
+  playerSheet.style.transition = '';
+  playerSheet.style.transform = '';
   playerSheet.classList.remove('open', 'playing');
   playerSheet.setAttribute('aria-hidden', 'true');
   backdrop.classList.remove('show');
   setTimeout(() => (backdrop.hidden = true), 300);
 }
+
 
 backdrop.addEventListener('click', closePlayer);
 

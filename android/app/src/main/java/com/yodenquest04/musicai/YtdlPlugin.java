@@ -90,16 +90,20 @@ public class YtdlPlugin extends Plugin {
                 PyObject helper = py.getModule("ytdlp_helper");
                 PyObject info = helper.callAttr("get_info", url);
                 
+                // Null-safe: some extractors omit fields (e.g. formats). Guard
+                // each access so a missing key can't NPE the whole call.
                 JSObject result = new JSObject();
                 result.put("id", info.get("id"));
                 result.put("title", info.get("title"));
                 result.put("duration", info.get("duration"));
                 result.put("thumbnail", info.get("thumbnail"));
                 result.put("uploader", info.get("uploader"));
-                result.put("formats", info.get("formats").asList());
+                PyObject formats = info.get("formats");
+                result.put("formats", formats != null ? formats.asList() : new java.util.ArrayList<>());
 
                 Log.d(TAG, "getInfo: Successfully retrieved info for title: " + info.get("title"));
                 mainHandler.post(() -> call.resolve(result));
+
             } catch (Exception e) {
                 Log.e(TAG, "getInfo: Error executing get_info", e);
                 mainHandler.post(() -> {
@@ -229,20 +233,36 @@ public class YtdlPlugin extends Plugin {
     public void abort(PluginCall call) {
         String downloadId = call.getString("downloadId");
         Log.d(TAG, "abort called for downloadId: " + downloadId);
-        if (downloadId != null && !downloadId.isEmpty()) {
-            executor.execute(() -> {
-                try {
-                    Python py = Python.getInstance();
-                    PyObject helper = py.getModule("ytdlp_helper");
+        // Resolve only AFTER the Python cancel flag has been set, so the JS
+        // layer knows the native side has actually been signalled. This lets
+        // the UI gate a retry on the abort promise instead of racing a still-
+        // running download.
+        //
+        // If no id is supplied (the user cancelled before the id reached JS),
+        // fall back to cancelling ALL active downloads. The UI runs a single
+        // download at a time, so this is safe and prevents the cancel from
+        // being a silent no-op that lets the file finish downloading.
+        final boolean cancelAll = (downloadId == null || downloadId.isEmpty());
+        executor.execute(() -> {
+            try {
+                Python py = Python.getInstance();
+                PyObject helper = py.getModule("ytdlp_helper");
+                if (cancelAll) {
+                    helper.callAttr("cancel_download");
+                    Log.d(TAG, "Successfully invoked cancel_download (all)");
+                } else {
                     helper.callAttr("cancel_download", downloadId);
                     Log.d(TAG, "Successfully invoked cancel_download for: " + downloadId);
-                } catch (Exception e) {
-                    Log.e(TAG, "Error aborting download", e);
                 }
-            });
-        }
-        call.resolve();
+            } catch (Exception e) {
+                Log.e(TAG, "Error aborting download", e);
+            } finally {
+                mainHandler.post(call::resolve);
+            }
+        });
+
     }
+
 
     /**
      * Delete a downloaded media file from the device.

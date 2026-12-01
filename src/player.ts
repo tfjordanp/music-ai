@@ -220,6 +220,12 @@ export class MediaPlayer {
     this.video.removeAttribute('poster');
     this.frameReady = false;
     this.frameSeekPending = false;
+    // A previous autoplay-block fallback may have left the element muted with a
+    // one-time unmute listener that never fired (sheet closed first). Reset so
+    // the new item isn't silently muted with no way to unmute.
+    this.audio.muted = false;
+    this.video.muted = false;
+
     // A native file path (file:// or /storage/...) can't be loaded directly by
     // the WebView (served from https://localhost). convertFileSrc rewrites it
     // into a WebView-loadable URL (https://localhost/_capacitor_file_/...).
