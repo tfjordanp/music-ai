@@ -440,6 +440,27 @@ app.innerHTML = `
     </div>
   </section>
 
+  <!-- Confirm-delete modal -->
+  <div class="modal-backdrop" id="modal-backdrop" hidden></div>
+  <div class="modal" id="delete-modal" role="dialog" aria-modal="true" aria-labelledby="delete-modal-title" hidden>
+    <div class="modal-icon" aria-hidden="true">
+      <svg viewBox="0 0 24 24" width="26" height="26"><path d="M6 7h12M9 7V5h6v2M8 7l1 12h6l1-12" stroke="currentColor" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>
+    </div>
+    <h3 class="modal-title" id="delete-modal-title">Remove from library?</h3>
+    <p class="modal-body" id="delete-modal-body">This removes it from your list.</p>
+    <label class="modal-check" id="delete-file-check">
+      <input type="checkbox" id="delete-file-input" />
+      <span class="check-box" aria-hidden="true">
+        <svg viewBox="0 0 24 24" width="14" height="14"><path d="M5 12l5 5L20 7" stroke="currentColor" stroke-width="3" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      </span>
+      <span class="check-label">Also delete the file from this device</span>
+    </label>
+    <div class="modal-actions">
+      <button class="ghost-btn" id="delete-cancel" type="button">Cancel</button>
+      <button class="danger-btn" id="delete-confirm" type="button">Remove</button>
+    </div>
+  </div>
+
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
   <div class="confetti" id="confetti" aria-hidden="true"></div>
 `;
@@ -1095,16 +1116,106 @@ function renderLibrary(items: LibraryItem[]) {
 
     row.querySelector('.lib-del')!.addEventListener('click', (e) => {
       e.stopPropagation();
-      row.classList.add('removing');
-      setTimeout(() => {
-        renderLibrary(removeFromLibrary(item.id));
-        if (player.item?.id === item.id) closePlayer();
-      }, 260);
+      openDeleteModal(item, row);
     });
 
     libList.appendChild(row);
   });
 }
+
+/* ------------------------------------------------------------------ */
+/*  Confirm-delete modal                                               */
+/* ------------------------------------------------------------------ */
+
+const modalBackdrop = $('#modal-backdrop') as HTMLElement;
+const deleteModal = $('#delete-modal') as HTMLElement;
+const deleteBody = $('#delete-modal-body') as HTMLElement;
+const deleteFileInput = $('#delete-file-input') as HTMLInputElement;
+const deleteConfirmBtn = $('#delete-confirm') as HTMLButtonElement;
+const deleteCancelBtn = $('#delete-cancel') as HTMLButtonElement;
+
+let pendingDelete: { item: LibraryItem; row: HTMLElement } | null = null;
+let lastFocused: HTMLElement | null = null;
+
+function openDeleteModal(item: LibraryItem, row: HTMLElement) {
+  pendingDelete = { item, row };
+  lastFocused = document.activeElement as HTMLElement | null;
+
+  deleteBody.textContent = `“${item.title}” will be removed from your list. The downloaded file stays on your device unless you check the box below.`;
+  deleteFileInput.checked = false;
+  deleteConfirmBtn.textContent = 'Remove';
+
+  modalBackdrop.hidden = false;
+  deleteModal.hidden = false;
+  // Next frame so the CSS transition runs from the hidden state.
+  requestAnimationFrame(() => {
+    modalBackdrop.classList.add('show');
+    deleteModal.classList.add('show');
+  });
+  // Focus the safe action first.
+  setTimeout(() => deleteCancelBtn.focus(), 60);
+}
+
+function closeDeleteModal() {
+  modalBackdrop.classList.remove('show');
+  deleteModal.classList.remove('show');
+  setTimeout(() => {
+    modalBackdrop.hidden = true;
+    deleteModal.hidden = true;
+  }, 220);
+  pendingDelete = null;
+  lastFocused?.focus?.();
+}
+
+// Reflect the checkbox in the confirm button label.
+deleteFileInput.addEventListener('change', () => {
+  deleteConfirmBtn.textContent = deleteFileInput.checked ? 'Delete file' : 'Remove';
+});
+
+deleteCancelBtn.addEventListener('click', closeDeleteModal);
+modalBackdrop.addEventListener('click', closeDeleteModal);
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && !deleteModal.hidden) closeDeleteModal();
+});
+
+deleteConfirmBtn.addEventListener('click', async () => {
+  if (!pendingDelete) return;
+  const { item, row } = pendingDelete;
+  const alsoDeleteFile = deleteFileInput.checked;
+  const filePath = item.filePath || item.webPath;
+
+  // Lock the modal while we work.
+  deleteConfirmBtn.disabled = true;
+  deleteCancelBtn.disabled = true;
+  deleteConfirmBtn.textContent = alsoDeleteFile ? 'Deleting…' : 'Removing…';
+
+  let fileDeleted = false;
+  if (alsoDeleteFile && filePath) {
+    try {
+      const res = await Ytdl.deleteFile({ filePath });
+      fileDeleted = res.deleted;
+    } catch {
+      fileDeleted = false;
+    }
+  }
+
+  // Animate the row out, then drop it from the registry.
+  row.classList.add('removing');
+  setTimeout(() => {
+    renderLibrary(removeFromLibrary(item.id));
+    if (player.item?.id === item.id) closePlayer();
+  }, 260);
+
+  deleteConfirmBtn.disabled = false;
+  deleteCancelBtn.disabled = false;
+  closeDeleteModal();
+
+  if (alsoDeleteFile) {
+    toast(fileDeleted ? 'Removed & deleted file' : 'Removed — file kept on device', fileDeleted ? 'info' : 'error');
+  } else {
+    toast('Removed from library', 'info');
+  }
+});
 
 $('#open-library')!.addEventListener('click', () => {
   $('#library-section')!.scrollIntoView({ behavior: 'smooth', block: 'start' });

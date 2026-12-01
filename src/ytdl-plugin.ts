@@ -13,6 +13,7 @@ export interface YtdlNativePlugin {
     qualitySelectionStrategy?: 'left-first' | 'right-first';
   }): Promise<{ filePath: string; webPath: string; title: string; downloadId: string; height?: string }>;
   abort(options: { downloadId: string }): Promise<void>;
+  deleteFile(options: { filePath: string }): Promise<{ deleted: boolean }>;
   addListener(eventName: 'ytdlpProgress' | 'ytdlpDownloadIdReady', listenerFunc: (event: YtdlProgress) => void): Promise<PluginListenerHandle>;
 }
 
@@ -26,6 +27,8 @@ export interface YtdlPlugin {
     quality?: 'best' | 144 | 240 | 360 | 480 | 720 | 1080 | 1440 | 2160;
     qualitySelectionStrategy?: 'left-first' | 'right-first';
   }): DownloadTask;
+  /** Delete a downloaded file from the device (native only; no-op on web). */
+  deleteFile(options: { filePath: string }): Promise<{ deleted: boolean }>;
 }
 
 export interface DownloadTask extends EventTarget {
@@ -189,4 +192,15 @@ export const Ytdl: YtdlPlugin = {
     return NativeYtdl.getInfo(options);
   },
   download,
+  deleteFile: async (options: { filePath: string }) => {
+    log('deleteFile() called:', options);
+    try {
+      return await NativeYtdl.deleteFile(options);
+    } catch (err) {
+      // On web/dev (no native plugin) this throws "not implemented" — treat as
+      // a graceful no-op so the UI can still remove the item from the list.
+      error('deleteFile() failed:', err);
+      return { deleted: false };
+    }
+  },
 };

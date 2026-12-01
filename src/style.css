@@ -1398,6 +1398,168 @@ body {
 }
 
 /* ------------------------------------------------------------------ */
+/*  Confirm-delete modal                                               */
+/* ------------------------------------------------------------------ */
+
+.modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  background: rgba(6, 6, 14, 0.6);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+  opacity: 0;
+  transition: opacity 0.22s ease;
+}
+.modal-backdrop.show {
+  opacity: 1;
+}
+
+.modal {
+  position: fixed;
+  z-index: 61;
+  left: 50%;
+  top: 50%;
+  width: min(88vw, 360px);
+  padding: 22px 20px 18px;
+  border-radius: 22px;
+  background: linear-gradient(160deg, rgba(30, 30, 48, 0.96), rgba(18, 18, 30, 0.98));
+  border: 1px solid var(--border);
+  box-shadow: 0 30px 80px -20px rgba(0, 0, 0, 0.8), 0 0 0 1px rgba(255, 255, 255, 0.04) inset;
+  transform: translate(-50%, -46%) scale(0.9);
+  opacity: 0;
+  transition: transform 0.32s var(--ease-spring), opacity 0.22s ease;
+  text-align: center;
+}
+.modal.show {
+  transform: translate(-50%, -50%) scale(1);
+  opacity: 1;
+}
+
+.modal-icon {
+  width: 54px;
+  height: 54px;
+  margin: 0 auto 14px;
+  display: grid;
+  place-items: center;
+  border-radius: 16px;
+  color: #f87171;
+  background: rgba(248, 113, 113, 0.12);
+  box-shadow: 0 0 0 1px rgba(248, 113, 113, 0.25) inset;
+  animation: modalIconPop 0.45s var(--ease-spring) both;
+}
+@keyframes modalIconPop {
+  from { transform: scale(0.4) rotate(-12deg); opacity: 0; }
+  to { transform: scale(1) rotate(0); opacity: 1; }
+}
+
+.modal-title {
+  margin: 0 0 8px;
+  font-size: 18px;
+  font-weight: 700;
+  color: var(--text);
+}
+.modal-body {
+  margin: 0 0 16px;
+  font-size: 13.5px;
+  line-height: 1.5;
+  color: var(--text-dim);
+}
+
+/* Custom animated checkbox */
+.modal-check {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  padding: 12px 13px;
+  margin-bottom: 18px;
+  border-radius: 14px;
+  border: 1px solid var(--border);
+  background: rgba(255, 255, 255, 0.03);
+  cursor: pointer;
+  text-align: left;
+  transition: border-color 0.2s, background 0.2s;
+}
+.modal-check:active {
+  background: rgba(255, 255, 255, 0.06);
+}
+.modal-check input {
+  position: absolute;
+  opacity: 0;
+  width: 0;
+  height: 0;
+}
+.check-box {
+  flex: 0 0 auto;
+  width: 22px;
+  height: 22px;
+  display: grid;
+  place-items: center;
+  border-radius: 7px;
+  border: 1.5px solid var(--border);
+  color: #fff;
+  background: transparent;
+  transition: background 0.2s, border-color 0.2s, transform 0.15s var(--ease-spring);
+}
+.check-box svg {
+  opacity: 0;
+  transform: scale(0.4);
+  transition: opacity 0.18s ease, transform 0.22s var(--ease-spring);
+}
+.modal-check input:checked + .check-box {
+  background: linear-gradient(135deg, #f87171, #ef4444);
+  border-color: transparent;
+  box-shadow: 0 6px 16px -6px rgba(239, 68, 68, 0.9);
+}
+.modal-check input:checked + .check-box svg {
+  opacity: 1;
+  transform: scale(1);
+}
+.modal-check input:focus-visible + .check-box {
+  outline: 2px solid #7c5cff;
+  outline-offset: 2px;
+}
+.check-label {
+  font-size: 13.5px;
+  font-weight: 500;
+  color: var(--text);
+  line-height: 1.35;
+}
+
+.modal-actions {
+  display: flex;
+  gap: 10px;
+}
+.modal-actions > * {
+  flex: 1;
+}
+.modal-actions .ghost-btn {
+  width: auto;
+}
+
+.danger-btn {
+  padding: 12px;
+  border: none;
+  border-radius: 13px;
+  background: linear-gradient(135deg, #f87171, #ef4444);
+  color: #fff;
+  font-size: 14px;
+  font-weight: 700;
+  cursor: pointer;
+  box-shadow: 0 8px 24px -8px rgba(239, 68, 68, 0.85);
+  transition: transform 0.15s var(--ease-spring), box-shadow 0.2s, opacity 0.2s;
+}
+.danger-btn:active {
+  transform: scale(0.95);
+  box-shadow: 0 4px 14px -6px rgba(239, 68, 68, 0.9);
+}
+.danger-btn:disabled {
+  opacity: 0.6;
+  cursor: default;
+  pointer-events: none;
+}
+
+/* ------------------------------------------------------------------ */
 /*  Reduced motion                                                     */
 /* ------------------------------------------------------------------ */
 

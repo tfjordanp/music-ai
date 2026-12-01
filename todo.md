@@ -114,3 +114,54 @@ Source: `yt_dlp/utils/_utils.py`, `yt_dlp/networking/exceptions.py`.
 - Every realistic yt-dlp failure produces an accurate, actionable, animated error state.
 - No user-facing "Download failed" for cases we can classify.
 - Cancel remains instant and is never shown as an error.
+
+---
+
+# DONE — Delete confirmation modal
+
+> **Status:** Implemented · **Area:** Library delete flow
+> **Files:** `YtdlPlugin.java`, `ytdl-plugin.ts`, `main.ts`, `style.css`
+
+## Problem
+
+Tapping the trash icon on a library row immediately removed the item from the
+registry with **no confirmation** and **never deleted the file**. A mis-tap
+silently lost the library entry (and its link) while orphaning the file in
+`Downloads/`.
+
+## Solution
+
+A confirmation modal with a "delete file from device" checkbox, backed by a
+native delete method (JS cannot unlink files in public `Downloads/` on Android
+10+ due to scoped storage — `@capacitor/filesystem` refuses those paths).
+
+### Changes
+
+- [x] **`YtdlPlugin.java`** — added `@PluginMethod deleteFile(PluginCall)`:
+      canonicalizes the path, refuses anything outside the Downloads dir
+      (safety), deletes the file, resolves `{ deleted: boolean }`.
+- [x] **`ytdl-plugin.ts`** — added `deleteFile` to the native + public
+      interfaces and the `Ytdl` export, with a graceful web/dev fallback
+      (`{ deleted: false }`).
+- [x] **`main.ts`** — added a reusable confirm modal (markup + controller):
+      - Trash button now opens the modal instead of deleting immediately.
+      - Checkbox "Also delete the file from this device" (default **off**).
+      - Confirm label reflects the checkbox ("Remove" / "Delete file").
+      - On confirm: optionally deletes the file, animates the row out, removes
+        from the registry, closes the player if it was showing that item, and
+        toasts the result.
+      - Cancel / backdrop / Esc closes without changes; focus is restored.
+- [x] **`style.css`** — modal backdrop (fade + blur), spring-in dialog,
+      animated custom checkbox with check-draw, danger button; respects
+      `prefers-reduced-motion`.
+
+### Behavior notes
+
+- Default is **keep file** (checkbox off) so the common "tidy my list" case is
+  non-destructive.
+- If native delete fails, the item is still removed from the list and a toast
+  reports "Removed — file kept on device".
+- On web/dev (no native plugin) the checkbox is a no-op that reports the file
+  was kept.
+
+

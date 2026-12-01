@@ -219,6 +219,57 @@ public class YtdlPlugin extends Plugin {
         call.resolve();
     }
 
+    /**
+     * Delete a downloaded media file from the device.
+     *
+     * JS cannot unlink files in the public Downloads folder (scoped storage),
+     * so this runs natively. For safety we only allow deleting files that live
+     * inside the app's Downloads directory — never arbitrary paths.
+     *
+     * Resolves { deleted: boolean } (false if the file was already gone).
+     */
+    @PluginMethod
+    public void deleteFile(PluginCall call) {
+        String filePath = call.getString("filePath");
+        if (filePath == null || filePath.isEmpty()) {
+            call.reject("Missing filePath", "INVALID_ARGUMENT");
+            return;
+        }
+        executor.execute(() -> {
+            try {
+                File downloadsDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS);
+                File target = new File(filePath).getCanonicalFile();
+                File base = downloadsDir.getCanonicalFile();
+
+                // Safety: refuse to delete anything outside the Downloads dir.
+                if (!target.getPath().startsWith(base.getPath() + File.separator)) {
+                    Log.w(TAG, "deleteFile refused (outside Downloads): " + target.getPath());
+                    call.reject("Refusing to delete a file outside Downloads", "OUT_OF_SCOPE");
+                    return;
+                }
+
+                boolean deleted = false;
+                if (target.exists()) {
+                    deleted = target.delete();
+                    if (!deleted) {
+                        Log.w(TAG, "deleteFile failed to delete: " + target.getPath());
+                        call.reject("Could not delete file", "DELETE_FAILED");
+                        return;
+                    }
+                } else {
+                    Log.d(TAG, "deleteFile: already gone: " + target.getPath());
+                }
+
+                JSObject res = new JSObject();
+                res.put("deleted", deleted);
+                call.resolve(res);
+            } catch (Exception e) {
+                Log.e(TAG, "deleteFile error", e);
+                call.reject(e.getMessage() != null ? e.getMessage() : "Delete failed", "DELETE_FAILED");
+            }
+        });
+    }
+
     public static String getFFmpegExecutablePath(Context context) {
         getFFmpegExecutablePath2(context, "ffmpeg");
         getFFmpegExecutablePath2(context, "ffprobe");
