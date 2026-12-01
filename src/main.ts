@@ -60,22 +60,69 @@ function escapeHtml(str: string): string {
 }
 
 /**
+ * Convert a native file path into a WebView-loadable URL. Mirrors the logic in
+ * player.ts: strip any file:// prefix, URL-encode each path segment (so spaces
+ * and special chars survive), then hand it to Capacitor.convertFileSrc.
+ */
+function toSafeCapacitorSrc(rawPath: string): string {
+  if (!rawPath) return '';
+  if (/^https?:/i.test(rawPath)) return rawPath;
+  const cleanPath = rawPath.replace(/^file:\/\//, '');
+  const encodedPath = cleanPath
+    .split('/')
+    .map((segment) => encodeURIComponent(segment))
+    .join('/');
+  return Capacitor.convertFileSrc(encodedPath);
+}
+
+/** True if the canvas is (almost) entirely black — a sign the frame isn't ready. */
+function isMostlyBlack(ctx: CanvasRenderingContext2D, w: number, h: number): boolean {
+  try {
+    const step = Math.max(1, Math.floor(Math.min(w, h) / 32));
+    const data = ctx.getImageData(0, 0, w, h).data;
+    let bright = 0;
+    let total = 0;
+    for (let y = 0; y < h; y += step) {
+      for (let x = 0; x < w; x += step) {
+        const i = (y * w + x) * 4;
+        if (data[i] + data[i + 1] + data[i + 2] > 24) bright++;
+        total++;
+      }
+    }
+    return total > 0 && bright / total < 0.02;
+  } catch {
+    return false;
+  }
+}
+
+/**
  * Grab a preview frame from a downloaded video file and return it as a small
  * JPEG data URL (or null if it can't be captured). Used to show real thumbnails
  * in the library instead of a gradient. The frame is downscaled so the data URL
  * stays tiny enough for localStorage.
+ *
+ * Mirrors player.ts's proven capture flow: wait for a decoded frame
+ * (readyState >= 2 + videoWidth), nudge the decoder with a tiny seek, draw on
+ * `seeked`, and skip all-black frames.
  */
 function captureVideoThumbnail(rawPath: string): Promise<string | null> {
   return new Promise((resolve) => {
-    const src = /^https?:/i.test(rawPath) ? rawPath : Capacitor.convertFileSrc(rawPath);
+    const src = toSafeCapacitorSrc(rawPath);
+    if (!src) return resolve(null);
+
     const video = document.createElement('video');
     video.muted = true;
     video.playsInline = true;
+    video.setAttribute('playsinline', '');
+    video.setAttribute('webkit-playsinline', '');
     video.preload = 'auto';
     video.crossOrigin = 'anonymous';
     video.style.cssText = 'position:fixed;left:-9999px;top:0;width:1px;height:1px;opacity:0;pointer-events:none;';
 
     let settled = false;
+    let seekPending = false;
+    let drew = false;
+
     const finish = (result: string | null) => {
       if (settled) return;
       settled = true;
@@ -90,6 +137,7 @@ function captureVideoThumbnail(rawPath: string): Promise<string | null> {
     };
 
     const draw = () => {
+      if (drew) return;
       try {
         const w = video.videoWidth;
         const h = video.videoHeight;
@@ -105,6 +153,10 @@ function captureVideoThumbnail(rawPath: string): Promise<string | null> {
         const ctx = canvas.getContext('2d');
         if (!ctx) return finish(null);
         ctx.drawImage(video, 0, 0, cw, ch);
+        // Skip an all-black frame (decoder not ready) so we never store a black
+        // thumbnail — the gradient shows instead.
+        if (isMostlyBlack(ctx, cw, ch)) return finish(null);
+        drew = true;
         finish(canvas.toDataURL('image/jpeg', 0.7));
       } catch {
         // Tainted canvas / decode error — fall back to the gradient.
@@ -112,18 +164,30 @@ function captureVideoThumbnail(rawPath: string): Promise<string | null> {
       }
     };
 
-    video.addEventListener('loadeddata', () => {
-      // Seek a little in so we don't grab a black intro frame.
-      const target = Number.isFinite(video.duration) && video.duration > 0
-        ? Math.min(1, video.duration * 0.1)
-        : 0;
+    // Ensure a real (non-black) frame is decoded before drawing. loadeddata /
+    // canplay can fire before any frame exists on Android WebView, so nudge the
+    // decoder with a tiny seek and draw on `seeked`.
+    const ensureFrame = () => {
+      if (settled || drew) return;
+      if (video.readyState < 2 || !video.videoWidth) return;
+      if (seekPending) return;
+      seekPending = true;
       try {
-        video.currentTime = target;
+        video.currentTime = 0.1;
       } catch {
+        seekPending = false;
+        draw();
+      }
+    };
+
+    video.addEventListener('loadeddata', ensureFrame);
+    video.addEventListener('canplay', ensureFrame);
+    video.addEventListener('seeked', () => {
+      if (seekPending) {
+        seekPending = false;
         draw();
       }
     });
-    video.addEventListener('seeked', draw);
     video.addEventListener('error', () => finish(null));
     // Safety net: never hang the download flow.
     setTimeout(() => finish(null), 8000);

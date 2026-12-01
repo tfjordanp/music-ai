@@ -33,6 +33,12 @@
   -webkit-tap-highlight-color: transparent;
 }
 
+/* The `hidden` attribute must win over author `display` rules (e.g. .empty's
+   display:flex), otherwise toggling `el.hidden` has no visible effect. */
+[hidden] {
+  display: none !important;
+}
+
 html,
 body {
   margin: 0;
