@@ -103,8 +103,14 @@ function download(options: {
   let downloadIdG: string | undefined;
   let listenerHandle: PluginListenerHandle | undefined;
   let listenerHandle2: PluginListenerHandle | undefined;
+  // Guards against settling the result promise twice (e.g. local abort reject
+  // followed by the native promise rejecting later).
+  let settled = false;
+  // Captured so abort() can reject the result promise immediately.
+  let rejectRef: ((reason?: unknown) => void) | undefined;
 
   const resultPromise = new Promise<{ filePath: string; webPath: string; title: string; height?: string }>(async (resolve, reject) => {
+    rejectRef = reject;
     try {
       //log('Attaching ytdlpProgress listener...');
       listenerHandle2 = await NativeYtdl.addListener('ytdlpDownloadIdReady', ({downloadId}: any) => {
@@ -127,6 +133,8 @@ function download(options: {
       downloadIdG = res.downloadId;
       log('NativeYtdl.download() succeeded, downloadId:', downloadIdG);
 
+      if (settled) return;
+      settled = true;
       resolve({
         filePath: res.filePath,
         webPath: res.webPath,
@@ -134,6 +142,9 @@ function download(options: {
         height: res.height
       });
     } catch (err: any) {
+      // If we already rejected locally (abort), ignore the late native error.
+      if (settled) return;
+      settled = true;
       const code = err.code || 'OTHER_ERROR';
       const details = err.details || err.message;
       error('Download failed:', err, '| code:', code, '| details:', details);
@@ -154,13 +165,18 @@ function download(options: {
   task.result = resultPromise;
   task.abort = async () => {
     log('abort() called. downloadId:', downloadIdG);
-    if (downloadIdG) {
-      try {
-        await NativeYtdl.abort({ downloadId: downloadIdG });
-        log('NativeYtdl.abort() completed.');
-      } catch (err) {
-        error('NativeYtdl.abort() failed:', err);
-      }
+    // Reject locally right away so the UI reacts instantly, regardless of how
+    // long the native side takes to unwind. The native abort uses a global flag
+    // (not the id), so it works even if downloadIdG hasn't arrived yet.
+    if (!settled) {
+      settled = true;
+      rejectRef?.(new YtdlError('Download cancelled', 'ABORTED'));
+    }
+    try {
+      await NativeYtdl.abort({ downloadId: downloadIdG ?? '' });
+      log('NativeYtdl.abort() completed.');
+    } catch (err) {
+      error('NativeYtdl.abort() failed:', err);
     }
   };
 

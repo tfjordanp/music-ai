@@ -374,7 +374,23 @@ app.innerHTML = `
         <div class="meta-row"><span>ETA</span><b id="eta">—</b></div>
         <div class="meta-row"><span>Size</span><b id="size">—</b></div>
       </div>
-      <button class="ghost-btn" id="cancel" type="button">Cancel</button>
+
+      <div class="error-detail" id="error-detail" hidden>
+        <button class="error-detail-toggle" id="error-detail-toggle" type="button">
+          <span>Details</span>
+          <svg viewBox="0 0 24 24" width="14" height="14"><path d="M6 9l6 6 6-6" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        </button>
+        <pre class="error-detail-body" id="error-detail-body"></pre>
+      </div>
+
+      <div class="progress-actions">
+        <button class="ghost-btn" id="cancel" type="button">Cancel</button>
+        <button class="retry-btn" id="retry" type="button" hidden>
+          <svg viewBox="0 0 24 24" width="18" height="18"><path d="M4 12a8 8 0 1 1 2.34 5.66M4 12V6m0 6h6" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          <span>Try again</span>
+        </button>
+        <button class="ghost-btn" id="dismiss" type="button" hidden>Dismiss</button>
+      </div>
     </section>
 
     <section class="library" id="library-section">
@@ -688,6 +704,13 @@ function combinedProgress(): { downloaded: number; total: number; pct: number } 
   return { downloaded, total, pct };
 }
 
+const cancelBtn = $('#cancel') as HTMLButtonElement;
+const retryBtn = $('#retry') as HTMLButtonElement;
+const dismissBtn = $('#dismiss') as HTMLButtonElement;
+const errorDetail = $('#error-detail') as HTMLElement;
+const errorDetailBody = $('#error-detail-body') as HTMLElement;
+
+/** Reset the card to a clean "downloading" state (clears cancel/error/done). */
 function resetProgressUI() {
   maxPct = 0;
   setProgress(0);
@@ -696,6 +719,81 @@ function resetProgressUI() {
   $('#eta')!.textContent = '—';
   $('#size')!.textContent = '—';
   resetStreamStack();
+  progressCard.classList.remove('cancelling', 'error', 'done', 'merging');
+  cancelBtn.hidden = false;
+  cancelBtn.disabled = false;
+  cancelBtn.textContent = 'Cancel';
+  retryBtn.hidden = true;
+  dismissBtn.hidden = true;
+  errorDetail.hidden = true;
+  errorDetail.classList.remove('open');
+  errorDetailBody.textContent = '';
+}
+
+/** Optimistic cancel: react instantly, before native confirms. */
+function enterCancellingState() {
+  progressCard.classList.add('cancelling');
+  progressCard.classList.remove('merging');
+  $('#status')!.textContent = 'Cancelling…';
+  cancelBtn.disabled = true;
+  cancelBtn.textContent = 'Cancelling…';
+  // Dissolve the stream bars with a stagger.
+  streamBars.forEach((b, i) => {
+    b.el.style.animationDelay = `${i * 90}ms`;
+    b.el.classList.add('dissolve');
+  });
+}
+
+/** Calm "cancelled" end-state — neutral, not an error. */
+function enterCancelledState() {
+  progressCard.classList.remove('cancelling');
+  progressCard.classList.add('cancelled');
+  $('#status')!.textContent = 'Cancelled';
+  cancelBtn.hidden = true;
+  retryBtn.hidden = true;
+  dismissBtn.hidden = true;
+  setTimeout(() => {
+    progressCard.classList.remove('show');
+    setTimeout(() => {
+      progressCard.hidden = true;
+      progressCard.classList.remove('cancelled');
+    }, 300);
+  }, 900);
+}
+
+/** Error end-state — red, shake, retry/dismiss. */
+function enterErrorState(headline: string, detail: string) {
+  progressCard.classList.remove('cancelling', 'merging');
+  progressCard.classList.add('error');
+  $('#status')!.textContent = headline;
+  cancelBtn.hidden = true;
+  retryBtn.hidden = false;
+  dismissBtn.hidden = false;
+  if (detail) {
+    errorDetail.hidden = false;
+    errorDetailBody.textContent = detail;
+  } else {
+    errorDetail.hidden = true;
+  }
+  // Re-trigger the shake animation.
+  progressCard.classList.remove('shake');
+  void progressCard.offsetWidth;
+  progressCard.classList.add('shake');
+}
+
+/** Map an error code to a friendly headline. */
+function friendlyError(err: unknown): { headline: string; detail: string } {
+  if (err instanceof YtdlError) {
+    switch (err.code) {
+      case 'NETWORK_ERROR':
+        return { headline: 'Connection problem', detail: err.details || err.message };
+      case 'INVALID_URL':
+        return { headline: "That link doesn't look right", detail: err.details || err.message };
+      default:
+        return { headline: 'Download failed', detail: err.details || err.message };
+    }
+  }
+  return { headline: 'Download failed', detail: err instanceof Error ? err.message : '' };
 }
 
 /* ------------------------------------------------------------------ */
@@ -848,16 +946,13 @@ async function startDownload() {
     // Play (a real gesture) to start.
     setTimeout(() => openPlayer(item, false), 650);
   } catch (err) {
-    const message =
-      err instanceof YtdlError
-        ? err.code === 'ABORTED'
-          ? 'Download cancelled'
-          : err.message
-        : 'Download failed';
-    $('#status')!.textContent = err instanceof YtdlError && err.code === 'ABORTED' ? 'Cancelled' : 'Error';
-    toast(message, 'error');
-    progressCard.classList.remove('show');
-    setTimeout(() => (progressCard.hidden = true), 300);
+    if (err instanceof YtdlError && err.code === 'ABORTED') {
+      // User cancel — neutral end-state, not an error.
+      enterCancelledState();
+    } else {
+      const { headline, detail } = friendlyError(err);
+      enterErrorState(headline, detail);
+    }
   } finally {
     activeTask = null;
     downloadBtn.classList.remove('loading');
@@ -872,10 +967,31 @@ async function startDownload() {
   }
 }
 
-$('#cancel')!.addEventListener('click', async () => {
+// Cancel: optimistic — react instantly, then abort (which rejects locally).
+cancelBtn.addEventListener('click', () => {
   if (!activeTask) return;
-  $('#status')!.textContent = 'Cancelling…';
-  await activeTask.abort();
+  enterCancellingState();
+  void activeTask.abort();
+});
+
+// Retry: re-run the same URL/mode/quality.
+retryBtn.addEventListener('click', () => {
+  if (activeTask) return;
+  void startDownload();
+});
+
+// Dismiss: collapse the error card.
+dismissBtn.addEventListener('click', () => {
+  progressCard.classList.remove('show');
+  setTimeout(() => {
+    progressCard.hidden = true;
+    progressCard.classList.remove('error', 'shake');
+  }, 300);
+});
+
+// Toggle the collapsible error detail.
+$('#error-detail-toggle')!.addEventListener('click', () => {
+  errorDetail.classList.toggle('open');
 });
 
 /* ------------------------------------------------------------------ */

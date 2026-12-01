@@ -671,6 +671,176 @@ body {
   background: rgba(244, 114, 182, 0.15);
   color: #f472b6;
 }
+.ghost-btn:disabled {
+  opacity: 0.6;
+  cursor: default;
+  pointer-events: none;
+}
+
+/* Action row (cancel / retry / dismiss) */
+.progress-actions {
+  display: flex;
+  gap: 10px;
+  width: 100%;
+}
+.progress-actions > * {
+  flex: 1;
+}
+
+/* Retry button — primary, gradient, spring press */
+.retry-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 12px;
+  border: none;
+  border-radius: 13px;
+  background: linear-gradient(135deg, #7c5cff, #22d3ee);
+  color: #fff;
+  font-size: 14px;
+  font-weight: 700;
+  cursor: pointer;
+  box-shadow: 0 8px 24px -8px rgba(124, 92, 255, 0.8);
+  transition: transform 0.15s var(--ease-spring), box-shadow 0.2s;
+  animation: retryPop 0.4s var(--ease-spring) both;
+}
+.retry-btn:active {
+  transform: scale(0.95);
+  box-shadow: 0 4px 14px -6px rgba(124, 92, 255, 0.9);
+}
+@keyframes retryPop {
+  from { opacity: 0; transform: scale(0.85); }
+  to { opacity: 1; transform: scale(1); }
+}
+
+/* Collapsible error detail */
+.error-detail {
+  width: 100%;
+  background: rgba(0, 0, 0, 0.3);
+  border: 1px solid rgba(244, 63, 94, 0.25);
+  border-radius: 12px;
+  overflow: hidden;
+}
+.error-detail-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  padding: 10px 12px;
+  background: transparent;
+  border: none;
+  color: var(--text-dim);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.error-detail-toggle svg {
+  transition: transform 0.25s var(--ease-out);
+}
+.error-detail.open .error-detail-toggle svg {
+  transform: rotate(180deg);
+}
+.error-detail-body {
+  max-height: 0;
+  margin: 0;
+  padding: 0 12px;
+  overflow: hidden;
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--text-dim);
+  white-space: pre-wrap;
+  word-break: break-word;
+  transition: max-height 0.3s var(--ease-out), padding 0.3s var(--ease-out);
+}
+.error-detail.open .error-detail-body {
+  max-height: 160px;
+  padding: 0 12px 12px;
+  overflow-y: auto;
+}
+
+/* ------------------------------------------------------------------ */
+/*  Cancelling / cancelled / error states                              */
+/* ------------------------------------------------------------------ */
+
+/* Cancelling — amber ring, breathing pulse, frozen meta */
+.progress-card.cancelling {
+  border-color: rgba(251, 191, 36, 0.5);
+  box-shadow: 0 0 40px -12px rgba(251, 191, 36, 0.6);
+}
+.progress-card.cancelling .ring-fill {
+  stroke: #fbbf24;
+  filter: drop-shadow(0 0 8px rgba(251, 191, 36, 0.9));
+  animation: cancelBreathe 1.2s ease-in-out infinite;
+}
+@keyframes cancelBreathe {
+  0%, 100% { transform: scale(1); }
+  50% { transform: scale(1.04); }
+}
+.progress-card.cancelling .ring-pct {
+  color: #fbbf24;
+}
+.progress-card.cancelling .progress-meta {
+  opacity: 0.4;
+  transition: opacity 0.3s;
+}
+.progress-card.cancelling .stream-row {
+  pointer-events: none;
+}
+
+/* Dissolve animation for stream bars on cancel */
+.stream-row.dissolve {
+  animation: dissolve 0.5s var(--ease-out) forwards;
+}
+@keyframes dissolve {
+  to {
+    opacity: 0;
+    transform: scale(0.9) translateY(-6px);
+    filter: grayscale(1) blur(2px);
+  }
+}
+
+/* Cancelled — calm, neutral settle */
+.progress-card.cancelled {
+  border-color: rgba(251, 191, 36, 0.35);
+}
+.progress-card.cancelled .ring-fill {
+  stroke: #fbbf24;
+  filter: drop-shadow(0 0 6px rgba(251, 191, 36, 0.6));
+}
+.progress-card.cancelled .ring-pct {
+  color: var(--text-dim);
+}
+
+/* Error — red ring, shake, glow */
+.progress-card.error {
+  border-color: rgba(244, 63, 94, 0.55);
+  box-shadow: 0 0 44px -10px rgba(244, 63, 94, 0.7);
+}
+.progress-card.error .ring-fill {
+  stroke: #f43f5e;
+  filter: drop-shadow(0 0 8px rgba(244, 63, 94, 0.9));
+}
+.progress-card.error .ring-pct {
+  color: #f43f5e;
+}
+.progress-card.error .ring-status {
+  color: #fda4af;
+}
+.progress-card.error .stream-row {
+  opacity: 0.5;
+  filter: grayscale(0.6);
+}
+.progress-card.shake {
+  animation: cardShake 0.45s var(--ease-out);
+}
+@keyframes cardShake {
+  0%, 100% { transform: translateX(0); }
+  20% { transform: translateX(-8px); }
+  40% { transform: translateX(7px); }
+  60% { transform: translateX(-5px); }
+  80% { transform: translateX(3px); }
+}
 
 /* ------------------------------------------------------------------ */
 /*  Library                                                            */

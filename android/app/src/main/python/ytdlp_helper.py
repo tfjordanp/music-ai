@@ -137,6 +137,10 @@ print("[AI-PATCH] Mirror structure implementation finalized.")
 active_downloads = {}
 download_lock = threading.Lock()
 
+# Global abort signal. The UI runs a single download at a time, so a single
+# flag is enough — cancel no longer depends on the download_id reaching JS.
+_abort_event = threading.Event()
+
 def get_info(url):
     try:
         ydl_opts = {
@@ -175,18 +179,22 @@ def get_info(url):
 
 def download_media(url, output_dir, ffmpeg_location=None, audio_only=False, quality='best', quality_selection_strategy='right-first', download_id=None, progress_callback=None):
     FFmpegPostProcessor._ffmpeg_location.set(ffmpeg_location)
+    # Fresh download: clear any stale abort request from a previous run.
+    _abort_event.clear()
     try:
+        # Bail out immediately if the user already cancelled before we started.
+        if _abort_event.is_set():
+            raise Exception("ABORTED")
         if audio_only:
             outtmpl = os.path.join(output_dir, '%(title)s [%(id)s] [audio].%(ext)s')
         else:
             outtmpl = os.path.join(output_dir, '%(title)s [%(id)s] [%(height)sp].%(ext)s')
 
         def progress_hook(d):
-            if download_id:
-                with download_lock:
-                    task = active_downloads.get(download_id)
-                    if task and task.get('aborted'):
-                        raise Exception("ABORTED")
+            # Global abort flag — independent of download_id so cancel works
+            # even before the id has reached the JS layer.
+            if _abort_event.is_set():
+                raise Exception("ABORTED")
 
             print(f"[PROGRESS] status={d.get('status')}")
 
@@ -286,10 +294,17 @@ def download_media(url, output_dir, ffmpeg_location=None, audio_only=False, qual
                     )
             postprocessors = []
 
+        # Postprocessor hook: fires around the ffmpeg merge, where no download
+        # progress events occur. Lets cancel take effect during the merge too.
+        def postprocessor_hook(d):
+            if _abort_event.is_set():
+                raise Exception("ABORTED")
+
         ydl_opts = {
             'format': format_spec,
             'outtmpl': outtmpl,
             'progress_hooks': [progress_hook],
+            'postprocessor_hooks': [postprocessor_hook],
             'postprocessors': postprocessors,
             'noplaylist': True,
             'merge_output_format': 'mp4',
@@ -332,19 +347,20 @@ def download_media(url, output_dir, ffmpeg_location=None, audio_only=False, qual
     except Exception as e:
         print(f"Error in download_media: {e}")
         traceback.print_exc()
-        if download_id:
-            with download_lock:
-                task = active_downloads.get(download_id)
-                if task and task.get('aborted'):
-                    raise Exception("ABORTED")
+        # If the global abort flag is set, surface a clean ABORTED error so the
+        # Java layer can map it to the ABORTED code regardless of how yt-dlp
+        # wrapped the original exception.
+        if _abort_event.is_set():
+            raise Exception("ABORTED")
         raise e
     finally:
         if download_id:
             with download_lock:
                 active_downloads.pop(download_id, None)
 
-def cancel_download(download_id):
-    with download_lock:
-        task = active_downloads.get(download_id)
-        if task:
-            task['aborted'] = True
+def cancel_download(download_id=None):
+    # The download_id is accepted for compatibility/logging but ignored: a
+    # single global flag cancels the (single) active download immediately,
+    # even if the id never reached the JS layer.
+    print(f"[CANCEL] abort requested (download_id={download_id})")
+    _abort_event.set()
