@@ -164,4 +164,75 @@ native delete method (JS cannot unlink files in public `Downloads/` on Android
 - On web/dev (no native plugin) the checkbox is a no-op that reports the file
   was kept.
 
+---
+
+# TODO — Optimistic delete with undo (alternative to confirm modal)
+
+> **Status:** Planned · **Area:** Library delete flow
+> **Files:** `main.ts`, `style.css` (no native changes — reuses `Ytdl.deleteFile`)
+
+## Idea
+
+Instead of a blocking confirm modal, delete **immediately** on tap and show a
+**snackbar with an "Undo" action** for ~4 seconds. This is the "optimistic"
+pattern (Gmail/Photos style): fast, no friction, and reversible within the
+window. The file is **not** deleted until the window expires, so Undo is a pure
+in-memory restore.
+
+## Behavior
+
+- Tap trash → row animates out, item removed from the registry, snackbar slides
+  up: **"Removed · Undo"** with a 4s countdown bar.
+- **Undo** (tap) → item re-inserted at its original index, row animates back in,
+  snackbar dismisses. Nothing was deleted from disk.
+- **Window expires** → commit: if the user had opted to delete the file, call
+  `Ytdl.deleteFile`; otherwise just finalize the registry removal.
+- Only **one** pending delete at a time. A second delete while one is pending
+  **commits** the first immediately, then starts the new one (avoids a queue of
+  ambiguous undos).
+- If the player is showing the deleted item, close it on commit (not on the
+  optimistic removal) so Undo can restore playback state cleanly.
+
+## File-deletion question
+
+Two sub-options to decide at implementation time:
+- **(A) Keep-file default** — optimistic remove only touches the registry; the
+  file stays on disk. Simplest, fully reversible, no native call.
+- **(B) Delete-file on commit** — a small "also delete file" toggle (e.g. a
+  long-press or a checkbox in the snackbar) arms file deletion, which runs only
+  when the undo window closes. Undo cancels it.
+
+Recommendation: ship **(A)** first (matches the current non-destructive default),
+add **(B)** as a follow-up.
+
+## Implementation steps
+
+- [ ] **`main.ts`**
+  - [ ] Add `pendingDelete: { item, index, timer, deleteFile } | null` state.
+  - [ ] `optimisticDelete(item, row)`: capture index, animate row out, remove
+        from registry, start 4s timer, show snackbar.
+  - [ ] `undoDelete()`: clear timer, re-insert item at saved index, re-render,
+        hide snackbar.
+  - [ ] `commitDelete()`: on timer expiry, optionally `Ytdl.deleteFile`, close
+        player if needed, hide snackbar.
+  - [ ] Guard: starting a new delete commits any pending one first.
+  - [ ] Reuse the existing `toast`/snackbar host or add a dedicated
+        `#undo-snackbar` element.
+- [ ] **`style.css`**
+  - [ ] Snackbar: slide-up spring, glassy surface, **Undo** pill button, and a
+        thin **countdown progress bar** that drains over the window.
+  - [ ] Row re-insert animation (reverse of `.removing`).
+  - [ ] Respect `prefers-reduced-motion`.
+- [ ] **Verify**
+  - [ ] `npm run build-sync` passes.
+  - [ ] Manual: delete → undo restores at correct position; delete → wait →
+        committed; rapid double-delete commits the first.
+
+## Relationship to the modal
+
+This is an **alternative** to the confirm modal (not additive). Pick one at
+runtime via a small flag/const so we can A/B or switch later. The modal stays as
+the "safe" default; optimistic+undo is the "fast" mode.
+
+
 
