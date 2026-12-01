@@ -333,7 +333,9 @@ app.innerHTML = `
             <svg viewBox="0 0 24 24" width="18" height="18"><path d="M6 6l12 12M18 6L6 18" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
           </button>
         </div>
+        <span class="field-hint" id="field-hint" role="alert" hidden></span>
       </label>
+
 
       <div class="segmented" id="mode" role="tablist" aria-label="Download mode">
         <span class="seg-thumb" aria-hidden="true"></span>
@@ -463,7 +465,12 @@ app.innerHTML = `
 
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
   <div class="confetti" id="confetti" aria-hidden="true"></div>
+
+  <button class="scroll-top" id="scroll-top" type="button" aria-label="Scroll to top" hidden>
+    <svg viewBox="0 0 24 24" width="22" height="22"><path d="M12 19V5M5 12l7-7 7 7" stroke="currentColor" stroke-width="2.2" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>
+  </button>
 `;
+
 
 /* ------------------------------------------------------------------ */
 /*  Particles                                                          */
@@ -518,7 +525,10 @@ const progressCard = $('#progress-card') as HTMLElement;
 
 urlInput.addEventListener('input', () => {
   clearBtn.hidden = urlInput.value.length === 0;
+  // Clear any stale validation hint as soon as the user edits.
+  showFieldHint(null);
 });
+
 
 clearBtn.addEventListener('click', () => {
   urlInput.value = '';
@@ -802,20 +812,115 @@ function enterErrorState(headline: string, detail: string) {
   progressCard.classList.add('shake');
 }
 
-/** Map an error code to a friendly headline. */
+/* ------------------------------------------------------------------ */
+/*  URL pre-validation                                                 */
+/* ------------------------------------------------------------------ */
+
+type UrlCheck = { ok: true; url: string } | { ok: false; reason: string };
+
+/**
+ * Cheap, offline sanity check so obviously-invalid input (phone numbers, bare
+ * words, non-http schemes, hostless strings) fails instantly instead of waiting
+ * for yt-dlp to reject it. We deliberately do NOT whitelist domains — yt-dlp
+ * supports 1000+ sites, so anything that parses to a real host is allowed
+ * through and left for yt-dlp to decide.
+ */
+function validateUrl(raw: string): UrlCheck {
+  const input = raw.trim();
+
+  // 1. Empty
+  if (!input) return { ok: false, reason: 'Paste a media URL first' };
+
+  // 2. Phone number: only digits, spaces, +, -, (), . and at least 7 digits.
+  //    e.g. "+1 555 123 4567", "07911 123456", "(555) 123-4567"
+  const digits = input.replace(/\D/g, '');
+  if (/^[+\d][\d\s().-]+$/.test(input) && digits.length >= 7) {
+    return { ok: false, reason: 'That looks like a phone number, not a link' };
+  }
+
+  // 3. Has a scheme? If so it must be http(s).
+  const hasScheme = /^[a-z][a-z0-9+.-]*:\/\//i.test(input);
+  if (hasScheme && !/^https?:\/\//i.test(input)) {
+    return { ok: false, reason: 'Only http(s) links are supported' };
+  }
+
+  // 4. No scheme and no dot → a bare word / random name ("lofi beats", "myvideo")
+  if (!hasScheme && !input.includes('.')) {
+    return { ok: false, reason: "That doesn't look like a link" };
+  }
+
+  // 5. Parse it. Prepend https:// if the user omitted the scheme
+  //    (e.g. "youtube.com/watch?v=…").
+  let parsed: URL;
+  try {
+    parsed = new URL(hasScheme ? input : `https://${input}`);
+  } catch {
+    return { ok: false, reason: "That doesn't look like a valid link" };
+  }
+
+  // 6. Host must be a real domain (has a dot) or localhost.
+  const host = parsed.hostname;
+  const hostOk = host === 'localhost' || /^[^\s.]+(\.[^\s.]+)+$/.test(host);
+  if (!hostOk) return { ok: false, reason: "That doesn't look like a valid link" };
+
+  // 7. Accept — return the normalized URL (with scheme) for the native call.
+  return { ok: true, url: parsed.href };
+}
+
+/** Show/clear the inline hint under the URL input. */
+function showFieldHint(message: string | null) {
+  const hint = $('#field-hint');
+  if (!hint) return;
+  if (message) {
+    hint.textContent = message;
+    hint.hidden = false;
+    hint.classList.add('show');
+  } else {
+    hint.classList.remove('show');
+    hint.hidden = true;
+  }
+}
+
+/** Map an error code to a friendly headline + detail. */
 function friendlyError(err: unknown): { headline: string; detail: string } {
   if (err instanceof YtdlError) {
+    const detail = err.details || err.message;
     switch (err.code) {
       case 'NETWORK_ERROR':
-        return { headline: 'Connection problem', detail: err.details || err.message };
+        return { headline: 'Connection problem', detail };
       case 'INVALID_URL':
-        return { headline: "That link doesn't look right", detail: err.details || err.message };
+        return { headline: "That link doesn't look right", detail };
+      case 'UNSUPPORTED_URL':
+        return { headline: "This site isn't supported", detail };
+      case 'GEO_BLOCKED':
+        return { headline: 'Not available in your region', detail };
+      case 'NOT_LIVE':
+        return { headline: "This channel isn't live", detail };
+      case 'FORMAT_UNAVAILABLE':
+        return { headline: "That quality isn't available", detail };
+      case 'PROCESSING_ERROR':
+        return { headline: "Couldn't finish the file", detail };
+      case 'ACCESS_DENIED':
+        return { headline: 'Access denied', detail };
+      case 'NOT_FOUND':
+        return { headline: 'Video not found', detail };
+      case 'RATE_LIMITED':
+        return { headline: 'Too many requests', detail };
+      case 'STORAGE_ERROR':
+        return { headline: 'Storage problem', detail };
+      case 'PRIVATE':
+        return { headline: 'This video is private', detail };
+      case 'AGE_RESTRICTED':
+        return { headline: 'Age-restricted', detail };
+      case 'UNAVAILABLE':
+        return { headline: 'Video unavailable', detail };
       default:
-        return { headline: 'Download failed', detail: err.details || err.message };
+        return { headline: 'Download failed', detail };
     }
   }
   return { headline: 'Download failed', detail: err instanceof Error ? err.message : '' };
 }
+
 
 /* ------------------------------------------------------------------ */
 /*  Download flow                                                      */
@@ -824,15 +929,22 @@ function friendlyError(err: unknown): { headline: string; detail: string } {
 downloadBtn.addEventListener('click', startDownload);
 
 async function startDownload() {
-  const url = urlInput.value.trim();
-  if (!url) {
+  // Fail fast on obviously-invalid input (phone numbers, bare words, non-http
+  // schemes, hostless strings) before touching the native layer.
+  const check = validateUrl(urlInput.value);
+  if (!check.ok) {
     urlInput.focus();
-    urlInput.classList.add('shake');
-    setTimeout(() => urlInput.classList.remove('shake'), 500);
-    toast('Paste a media URL first', 'error');
+    const wrap = urlInput.closest('.input-wrap');
+    wrap?.classList.add('shake');
+    setTimeout(() => wrap?.classList.remove('shake'), 500);
+    showFieldHint(check.reason);
+    toast(check.reason, 'error');
     return;
   }
+
+  const url = check.url;
   if (activeTask) return;
+
 
   resetProgressUI();
   progressCard.hidden = false;
@@ -1334,7 +1446,38 @@ window.addEventListener('pointerup', (e) => {
 
 renderLibrary(loadLibrary());
 
+/* ------------------------------------------------------------------ */
+/*  Scroll-to-top FAB                                                  */
+/* ------------------------------------------------------------------ */
+
+const scrollTopBtn = $('#scroll-top') as HTMLButtonElement;
+let scrollTopVisible = false;
+
+function updateScrollTop() {
+  const shouldShow = window.scrollY > 320;
+  if (shouldShow === scrollTopVisible) return;
+  scrollTopVisible = shouldShow;
+  if (shouldShow) {
+    scrollTopBtn.hidden = false;
+    // Next frame so the transition runs from the hidden state.
+    requestAnimationFrame(() => scrollTopBtn.classList.add('show'));
+  } else {
+    scrollTopBtn.classList.remove('show');
+    setTimeout(() => {
+      if (!scrollTopVisible) scrollTopBtn.hidden = true;
+    }, 260);
+  }
+}
+
+window.addEventListener('scroll', updateScrollTop, { passive: true });
+updateScrollTop();
+
+scrollTopBtn.addEventListener('click', () => {
+  window.scrollTo({ top: 0, behavior: 'smooth' });
+});
+
 // Backfill metadata for items downloaded before thumbnails/duration/resolution
+
 // existed. Runs in the background, one at a time, and re-renders as each lands.
 (async function backfillMedia() {
   const items = loadLibrary();

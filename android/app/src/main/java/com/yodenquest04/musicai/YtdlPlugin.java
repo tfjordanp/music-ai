@@ -36,6 +36,43 @@ public class YtdlPlugin extends Plugin {
     private final ExecutorService executor = Executors.newCachedThreadPool();
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
 
+    /**
+     * Parse a Python exception message into a stable (code, friendlyMessage).
+     *
+     * The Python layer raises YtdlDownloadError, whose message is formatted as
+     * "YTDLE:<CODE>:<friendly message>". We extract the code so the JS layer can
+     * branch on it, and strip the prefix so the user sees a clean message. If
+     * the prefix is absent (e.g. an unexpected native error), we fall back to
+     * the legacy substring heuristics.
+     */
+    private static String[] parseError(String rawMsg) {
+        String msg = rawMsg != null ? rawMsg : "Unknown error";
+        if (msg.startsWith("YTDLE:")) {
+            // YTDLE:<CODE>:<message>
+            int firstColon = "YTDLE:".length();
+            int secondColon = msg.indexOf(':', firstColon);
+            if (secondColon > firstColon) {
+                String code = msg.substring(firstColon, secondColon);
+                String friendly = msg.substring(secondColon + 1).trim();
+                if (friendly.isEmpty()) friendly = code;
+                return new String[]{ code, friendly };
+            }
+        }
+        // Legacy fallback heuristics.
+        String code;
+        if (msg.contains("ABORTED")) {
+            code = "ABORTED";
+        } else if (msg.contains("urlopen error") || msg.contains("Network")) {
+            code = "NETWORK_ERROR";
+        } else if (msg.contains("Unsupported URL") || msg.contains("is not a valid URL")) {
+            code = "INVALID_URL";
+        } else {
+            code = "OTHER_ERROR";
+        }
+        return new String[]{ code, msg };
+    }
+
+
     @PluginMethod
     public void getInfo(PluginCall call) {
         String url = call.getString("url");
@@ -66,19 +103,14 @@ public class YtdlPlugin extends Plugin {
             } catch (Exception e) {
                 Log.e(TAG, "getInfo: Error executing get_info", e);
                 mainHandler.post(() -> {
-                    String msg = e.getMessage() != null ? e.getMessage() : "Unknown error";
-                    String code;
-                    if (msg.contains("urlopen error") || msg.contains("Network")) {
-                        code = "NETWORK_ERROR";
-                    } else if (msg.contains("Unsupported URL") || msg.contains("is not a valid URL")) {
-                        code = "INVALID_URL";
-                    } else {
-                        code = "OTHER_ERROR";
-                    }
+                    String[] parsed = parseError(e.getMessage());
+                    String code = parsed[0];
+                    String friendly = parsed[1];
                     JSObject errData = new JSObject();
-                    errData.put("details", msg);
-                    call.reject(msg, code, null, errData);
+                    errData.put("details", friendly);
+                    call.reject(friendly, code, null, errData);
                 });
+
             }
         });
     }
@@ -181,21 +213,14 @@ public class YtdlPlugin extends Plugin {
             } catch (Exception e) {
                 Log.e(TAG, "download: Error executing download_media", e);
                 mainHandler.post(() -> {
-                    String msg = e.getMessage() != null ? e.getMessage() : "Unknown error";
-                    String code;
-                    if (msg.contains("ABORTED")) {
-                        code = "ABORTED";
-                    } else if (msg.contains("urlopen error") || msg.contains("Network")) {
-                        code = "NETWORK_ERROR";
-                    } else if (msg.contains("Unsupported URL") || msg.contains("is not a valid URL")) {
-                        code = "INVALID_URL";
-                    } else {
-                        code = "OTHER_ERROR";
-                    }
+                    String[] parsed = parseError(e.getMessage());
+                    String code = parsed[0];
+                    String friendly = parsed[1];
                     JSObject errData = new JSObject();
-                    errData.put("details", msg);
-                    call.reject(msg, code, null, errData);
+                    errData.put("details", friendly);
+                    call.reject(friendly, code, null, errData);
                 });
+
             }
         });
     }

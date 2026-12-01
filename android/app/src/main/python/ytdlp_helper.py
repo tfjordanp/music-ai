@@ -133,9 +133,126 @@ print("[AI-PATCH] Mirror structure implementation finalized.")
 
 
 
+# =====================================================================
+# Structured error classification
+# =====================================================================
+# yt-dlp raises a rich hierarchy of exceptions. We map them to a small set of
+# stable, machine-readable codes so the Java/JS layers can show accurate,
+# actionable messages instead of a generic "Download failed". The code is
+# embedded in the exception message as "YTDLE:<code>:<message>" so it survives
+# the Chaquopy boundary without needing custom exception attributes.
+
+class YtdlDownloadError(Exception):
+    """Carries a stable error code + human message across the native bridge."""
+    def __init__(self, code, message):
+        self.code = code
+        self.message = message
+        super().__init__(f"YTDLE:{code}:{message}")
+
+
+def _classify_error(e):
+    """Map a yt-dlp / OS exception to (code, friendly_message)."""
+    # Import lazily so a missing module never breaks classification.
+    try:
+        from yt_dlp.utils import (
+            UnsupportedError, GeoRestrictedError, UserNotLive,
+            UnavailableVideoError, ContentTooShortError,
+            PostProcessingError, SameFileError, ExtractorError,
+            DownloadError,
+        )
+    except Exception:
+        UnsupportedError = GeoRestrictedError = UserNotLive = ()
+        UnavailableVideoError = ContentTooShortError = ()
+        PostProcessingError = SameFileError = ExtractorError = ()
+        DownloadError = ()
+
+    try:
+        from yt_dlp.networking.exceptions import (
+            HTTPError, TransportError, IncompleteRead,
+            SSLError, CertificateVerifyError, ProxyError,
+        )
+    except Exception:
+        HTTPError = TransportError = IncompleteRead = ()
+        SSLError = CertificateVerifyError = ProxyError = ()
+
+    msg = str(e) or e.__class__.__name__
+    low = msg.lower()
+
+    # --- Abort (our own flag) -------------------------------------------
+    if "aborted" in low:
+        return ("ABORTED", "Cancelled")
+
+    # --- Extraction / info errors ---------------------------------------
+    if UnsupportedError and isinstance(e, UnsupportedError):
+        return ("UNSUPPORTED_URL", "This site isn't supported")
+    if GeoRestrictedError and isinstance(e, GeoRestrictedError):
+        return ("GEO_BLOCKED", "Not available in your region")
+    if UserNotLive and isinstance(e, UserNotLive):
+        return ("NOT_LIVE", "This channel isn't live")
+
+    # --- Download errors -------------------------------------------------
+    if UnavailableVideoError and isinstance(e, UnavailableVideoError):
+        return ("FORMAT_UNAVAILABLE", "That quality isn't available")
+    if ContentTooShortError and isinstance(e, ContentTooShortError):
+        return ("NETWORK_ERROR", "Connection dropped — try again")
+    if IncompleteRead and isinstance(e, IncompleteRead):
+        return ("NETWORK_ERROR", "Connection dropped — try again")
+
+    # --- Post-processing (ffmpeg merge) ---------------------------------
+    if PostProcessingError and isinstance(e, PostProcessingError):
+        return ("PROCESSING_ERROR", "Couldn't finish the file (merge failed)")
+    if SameFileError and isinstance(e, SameFileError):
+        return ("PROCESSING_ERROR", "Couldn't finish the file (merge failed)")
+
+    # --- Network ---------------------------------------------------------
+    if HTTPError and isinstance(e, HTTPError):
+        status = getattr(e, "status", None)
+        if status in (401, 403):
+            return ("ACCESS_DENIED", "Access denied (private/age-restricted)")
+        if status == 404:
+            return ("NOT_FOUND", "Video not found or removed")
+        if status == 429:
+            return ("RATE_LIMITED", "Too many requests — wait a bit")
+        return ("NETWORK_ERROR", f"Server error ({status})" if status else "Network problem")
+    if (SSLError and isinstance(e, SSLError)) or \
+       (CertificateVerifyError and isinstance(e, CertificateVerifyError)) or \
+       (ProxyError and isinstance(e, ProxyError)) or \
+       (TransportError and isinstance(e, TransportError)):
+        return ("NETWORK_ERROR", "Network problem — check connection")
+
+    # --- Storage ---------------------------------------------------------
+    if isinstance(e, (OSError, PermissionError)):
+        return ("STORAGE_ERROR", "Not enough space / can't write file")
+
+    # --- ExtractorError message fallbacks (private / age / removed) ------
+    if ExtractorError and isinstance(e, ExtractorError):
+        if "private" in low or "members-only" in low or "members only" in low:
+            return ("PRIVATE", "This video is private")
+        if "age" in low and ("confirm" in low or "restrict" in low or "sign in" in low):
+            return ("AGE_RESTRICTED", "Age-restricted — can't download")
+        if any(k in low for k in ("removed", "unavailable", "does not exist", "no longer")):
+            return ("UNAVAILABLE", "Video unavailable")
+
+    # --- DownloadError wrapping an HTTP status ---------------------------
+    if DownloadError and isinstance(e, DownloadError):
+        if "403" in low or "forbidden" in low:
+            return ("ACCESS_DENIED", "Access denied (private/age-restricted)")
+        if "404" in low or "not found" in low:
+            return ("NOT_FOUND", "Video not found or removed")
+        if "429" in low or "too many requests" in low:
+            return ("RATE_LIMITED", "Too many requests — wait a bit")
+
+    # --- Generic network hints ------------------------------------------
+    if any(k in low for k in ("urlopen error", "timed out", "connection", "ssl", "certificate", "proxy")):
+        return ("NETWORK_ERROR", "Network problem — check connection")
+
+    return ("OTHER_ERROR", msg)
+
+
 # Active download tasks tracking for cancellation
 active_downloads = {}
 download_lock = threading.Lock()
+
 
 # Global abort signal. The UI runs a single download at a time, so a single
 # flag is enough — cancel no longer depends on the download_id reaching JS.
@@ -175,7 +292,9 @@ def get_info(url):
     except Exception as e:
         print(f"Error in get_info: {e}")
         traceback.print_exc()
-        raise e
+        code, friendly = _classify_error(e)
+        raise YtdlDownloadError(code, friendly)
+
 
 def download_media(url, output_dir, ffmpeg_location=None, audio_only=False, quality='best', quality_selection_strategy='right-first', download_id=None, progress_callback=None):
     FFmpegPostProcessor._ffmpeg_location.set(ffmpeg_location)
@@ -351,8 +470,13 @@ def download_media(url, output_dir, ffmpeg_location=None, audio_only=False, qual
         # Java layer can map it to the ABORTED code regardless of how yt-dlp
         # wrapped the original exception.
         if _abort_event.is_set():
-            raise Exception("ABORTED")
-        raise e
+            raise YtdlDownloadError("ABORTED", "Cancelled")
+        # Already-classified errors pass straight through.
+        if isinstance(e, YtdlDownloadError):
+            raise e
+        code, friendly = _classify_error(e)
+        raise YtdlDownloadError(code, friendly)
+
     finally:
         if download_id:
             with download_lock:

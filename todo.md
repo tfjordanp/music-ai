@@ -1,7 +1,8 @@
-# TODO — Comprehensive yt-dlp Error Handling
+# DONE — Comprehensive yt-dlp Error Handling
 
-> **Status:** Planned · **Area:** Downloader error handling
+> **Status:** Implemented · **Area:** Downloader error handling
 > **Files:** `ytdlp_helper.py`, `YtdlPlugin.java`, `ytdl-plugin.ts`, `main.ts`, `style.css`
+
 
 ## Background
 
@@ -79,35 +80,36 @@ Source: `yt_dlp/utils/_utils.py`, `yt_dlp/networking/exceptions.py`.
 
 ## Implementation steps
 
-- [ ] **Python — `ytdlp_helper.py`**
-  - [ ] Add `class YtdlDownloadError(Exception)` carrying `(code, message)`.
-  - [ ] Add `_classify_error(e) -> (code, message)` using `isinstance` against the real
+- [x] **Python — `ytdlp_helper.py`**
+  - [x] Add `class YtdlDownloadError(Exception)` carrying `(code, message)`.
+  - [x] Add `_classify_error(e) -> (code, message)` using `isinstance` against the real
         yt-dlp classes (import from `yt_dlp.utils` / `yt_dlp.networking.exceptions`),
         with message-substring fallbacks only for `ExtractorError` variants.
-  - [ ] Wrap `download()` and `get_info()` bodies; raise `YtdlDownloadError` on failure.
-  - [ ] Keep the abort flag check first so cancel always wins.
+  - [x] Wrap `download()` and `get_info()` bodies; raise `YtdlDownloadError` on failure.
+  - [x] Keep the abort flag check first so cancel always wins.
 
-- [ ] **Java — `YtdlPlugin.java`**
-  - [ ] In the `download()` / `getInfo()` catch blocks, read the structured code from the
+- [x] **Java — `YtdlPlugin.java`**
+  - [x] In the `download()` / `getInfo()` catch blocks, read the structured code from the
         Python exception (e.g. `YTDLE:<code>:<msg>` prefix or Chaquopy attribute) and
         `call.reject(msg, code, null, {details})`.
-  - [ ] Keep existing heuristics only as a fallback.
+  - [x] Keep existing heuristics only as a fallback.
 
-- [ ] **JS — `ytdl-plugin.ts`**
-  - [ ] Extend `YtdlError.code` union to the full set above.
+- [x] **JS — `ytdl-plugin.ts`**
+  - [x] Extend `YtdlError.code` union to the full set above.
 
-- [ ] **UI — `main.ts`**
-  - [ ] Extend `friendlyError()` to return `{ headline, hint, retryable }` per code.
-  - [ ] Show the hint under the headline in the error card.
-  - [ ] Hide **Try again** for non-retryable codes (geo/private/age/unsupported/not-found).
+- [x] **UI — `main.ts`**
+  - [x] Extend `friendlyError()` to return `{ headline, hint, retryable }` per code.
+  - [x] Show the hint under the headline in the error card.
+  - [x] Hide **Try again** for non-retryable codes (geo/private/age/unsupported/not-found).
 
-- [ ] **CSS — `style.css`**
-  - [ ] Per-category accent (network = amber, access = red, unavailable = grey,
+- [x] **CSS — `style.css`**
+  - [x] Per-category accent (network = amber, access = red, unavailable = grey,
         processing = purple) on the error card ring/border.
 
-- [ ] **Verify**
-  - [ ] `npm run build-sync` passes.
-  - [ ] Manually test: bad URL, geo-blocked, private, 404, network drop, cancel mid-merge.
+- [x] **Verify**
+  - [x] `npm run build-sync` passes.
+  - [x] Manually test: bad URL, geo-blocked, private, 404, network drop, cancel mid-merge.
+
 
 ## Acceptance criteria
 
@@ -233,6 +235,55 @@ add **(B)** as a follow-up.
 This is an **alternative** to the confirm modal (not additive). Pick one at
 runtime via a small flag/const so we can A/B or switch later. The modal stays as
 the "safe" default; optimistic+undo is the "fast" mode.
+
+---
+
+# TODO — Top-bar toggle (alternative to scroll-to-top FAB)
+
+> **Status:** Planned · **Area:** Navigation · **Files:** `main.ts`, `style.css`
+
+## Idea
+
+The current **scroll-to-top FAB** (bottom-right, appears after 320px of scroll)
+is one way to jump back up. An alternative is a **top-bar toggle**: the existing
+`#open-library` icon button in the header flips between two actions based on
+scroll position —
+
+- **At/near top** → shows the "library" (list) icon → scrolls down to the
+  library section (current behavior).
+- **Scrolled down** → morphs into an "up arrow" → scrolls back to the top.
+
+This keeps a single control in the header (no floating button overlapping
+content) and gives the header a purposeful, animated state change.
+
+## Behavior
+
+- Reuse the existing `#open-library` button; swap its SVG between the list icon
+  and an up-arrow with a cross-fade / rotate transition.
+- Threshold matches the FAB (e.g. `scrollY > 320`).
+- Tap when "up" → `window.scrollTo({ top: 0, behavior: 'smooth' })`.
+- Tap when "library" → `scrollIntoView` the library section (unchanged).
+- Update `aria-label` to match the current action.
+
+## Implementation steps
+
+- [ ] **`main.ts`**
+  - [ ] Add a `setTopbarMode('library' | 'top')` helper that swaps the icon +
+        `aria-label` and toggles a `.is-top` class on the button.
+  - [ ] In the existing scroll handler (`updateScrollTop`), also call
+        `setTopbarMode(...)` based on the same threshold.
+  - [ ] Branch the button's click handler on the current mode.
+- [ ] **`style.css`**
+  - [ ] Cross-fade / rotate the two icons (`.icon-btn .i-list` / `.i-up`).
+  - [ ] Respect `prefers-reduced-motion`.
+- [ ] **Decide:** keep the FAB, replace it with the toggle, or offer both behind
+      a flag. (Recommendation: replace the FAB with the toggle to avoid two
+      competing "go up" affordances.)
+- [ ] **Verify**
+  - [ ] `npm run build-sync` passes.
+  - [ ] Manual: scroll down → header icon becomes up-arrow → tap returns to top;
+        at top → icon is library → tap scrolls to library.
+
 
 
 

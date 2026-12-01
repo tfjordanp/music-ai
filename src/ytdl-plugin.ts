@@ -47,15 +47,31 @@ export interface DownloadTask extends EventTarget {
   ): void;
 }
 
+/** Stable error codes emitted by the native yt-dlp layer. */
+export type YtdlErrorCode =
+  | 'ABORTED'
+  | 'NETWORK_ERROR'
+  | 'INVALID_URL'
+  | 'UNSUPPORTED_URL'
+  | 'GEO_BLOCKED'
+  | 'NOT_LIVE'
+  | 'FORMAT_UNAVAILABLE'
+  | 'PROCESSING_ERROR'
+  | 'ACCESS_DENIED'
+  | 'NOT_FOUND'
+  | 'RATE_LIMITED'
+  | 'STORAGE_ERROR'
+  | 'PRIVATE'
+  | 'AGE_RESTRICTED'
+  | 'UNAVAILABLE'
+  | 'OTHER_ERROR';
+
 export class YtdlError extends Error {
-  code: 'ABORTED' | 'NETWORK_ERROR' | 'INVALID_URL' | 'OTHER_ERROR';
+  code: YtdlErrorCode;
   details?: string;
 
-  constructor(
-    message: string,
-    code: 'ABORTED' | 'NETWORK_ERROR' | 'INVALID_URL' | 'OTHER_ERROR',
-    details?: string
-  ) {
+  constructor(message: string, code: YtdlErrorCode, details?: string) {
+
     super(message);
     this.name = 'YtdlError';
     this.code = code;
