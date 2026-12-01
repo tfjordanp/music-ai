@@ -1,10 +1,13 @@
 import './style.css';
+import { Capacitor } from '@capacitor/core';
+import { Clipboard } from '@capacitor/clipboard';
 import { Ytdl, YtdlError, type DownloadTask, type YtdlProgress } from './ytdl-plugin';
 import {
   addToLibrary,
   loadLibrary,
   makeId,
   removeFromLibrary,
+  saveLibrary,
   type LibraryItem,
 } from './library';
 import { MediaPlayer } from './player';
@@ -54,6 +57,80 @@ function escapeHtml(str: string): string {
     '"': '&' + 'quot;',
   };
   return str.replace(/[&<>"]/g, (c) => map[c]);
+}
+
+/**
+ * Grab a preview frame from a downloaded video file and return it as a small
+ * JPEG data URL (or null if it can't be captured). Used to show real thumbnails
+ * in the library instead of a gradient. The frame is downscaled so the data URL
+ * stays tiny enough for localStorage.
+ */
+function captureVideoThumbnail(rawPath: string): Promise<string | null> {
+  return new Promise((resolve) => {
+    const src = /^https?:/i.test(rawPath) ? rawPath : Capacitor.convertFileSrc(rawPath);
+    const video = document.createElement('video');
+    video.muted = true;
+    video.playsInline = true;
+    video.preload = 'auto';
+    video.crossOrigin = 'anonymous';
+    video.style.cssText = 'position:fixed;left:-9999px;top:0;width:1px;height:1px;opacity:0;pointer-events:none;';
+
+    let settled = false;
+    const finish = (result: string | null) => {
+      if (settled) return;
+      settled = true;
+      video.removeAttribute('src');
+      try {
+        video.load();
+      } catch {
+        /* ignore */
+      }
+      video.remove();
+      resolve(result);
+    };
+
+    const draw = () => {
+      try {
+        const w = video.videoWidth;
+        const h = video.videoHeight;
+        if (!w || !h) return finish(null);
+        // Downscale to a max width of 160px, preserving aspect ratio.
+        const maxW = 160;
+        const scale = Math.min(1, maxW / w);
+        const cw = Math.max(1, Math.round(w * scale));
+        const ch = Math.max(1, Math.round(h * scale));
+        const canvas = document.createElement('canvas');
+        canvas.width = cw;
+        canvas.height = ch;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) return finish(null);
+        ctx.drawImage(video, 0, 0, cw, ch);
+        finish(canvas.toDataURL('image/jpeg', 0.7));
+      } catch {
+        // Tainted canvas / decode error — fall back to the gradient.
+        finish(null);
+      }
+    };
+
+    video.addEventListener('loadeddata', () => {
+      // Seek a little in so we don't grab a black intro frame.
+      const target = Number.isFinite(video.duration) && video.duration > 0
+        ? Math.min(1, video.duration * 0.1)
+        : 0;
+      try {
+        video.currentTime = target;
+      } catch {
+        draw();
+      }
+    });
+    video.addEventListener('seeked', draw);
+    video.addEventListener('error', () => finish(null));
+    // Safety net: never hang the download flow.
+    setTimeout(() => finish(null), 8000);
+
+    video.src = src;
+    video.load();
+  });
 }
 
 /* ------------------------------------------------------------------ */
@@ -256,16 +333,31 @@ clearBtn.addEventListener('click', () => {
   urlInput.focus();
 });
 
-$('#paste')!.addEventListener('click', async () => {
+/**
+ * Read the clipboard. On a native platform the WebView blocks the browser
+ * Clipboard API, so we use Capacitor's native plugin; on web/dev we fall back
+ * to navigator.clipboard. Returns '' if nothing could be read.
+ */
+async function readClipboard(): Promise<string> {
   try {
-    const text = await navigator.clipboard.readText();
-    if (text) {
-      urlInput.value = text.trim();
-      clearBtn.hidden = false;
-      urlInput.focus();
+    if (Capacitor.isNativePlatform()) {
+      const { value } = await Clipboard.read();
+      return value ?? '';
     }
+    return (await navigator.clipboard.readText()) ?? '';
   } catch {
-    toast('Clipboard unavailable', 'error');
+    return '';
+  }
+}
+
+$('#paste')!.addEventListener('click', async () => {
+  const text = (await readClipboard()).trim();
+  if (text) {
+    urlInput.value = text;
+    clearBtn.hidden = false;
+    urlInput.focus();
+  } else {
+    toast('Clipboard is empty', 'error');
   }
 });
 
@@ -568,13 +660,23 @@ async function startDownload() {
     progressCard.classList.add('done');
     burstConfetti();
 
+    const audioOnly = mode === 'audio';
+    // For videos, grab a real preview frame so the library shows a thumbnail
+    // instead of a gradient. Audio items keep the gradient look.
+    let thumbnail: string | undefined;
+    if (!audioOnly) {
+      thumbnail =
+        (await captureVideoThumbnail(result.filePath || result.webPath)) ?? undefined;
+    }
+
     const item: LibraryItem = {
       id: makeId(),
       title: result.title || 'Untitled',
       webPath: result.webPath,
       filePath: result.filePath,
-      audioOnly: mode === 'audio',
+      audioOnly,
       createdAt: Date.now(),
+      thumbnail,
     };
     renderLibrary(addToLibrary(item));
     toast('Download complete', 'info');
@@ -656,9 +758,15 @@ function renderLibrary(items: LibraryItem[]) {
     row.className = 'lib-item';
     row.style.animationDelay = `${Math.min(index * 60, 400)}ms`;
     row.dataset.id = item.id;
+    // Videos with a captured preview show the real frame; audio (and videos
+    // whose capture failed) keep the gradient + play icon.
+    const artInner = item.thumbnail
+      ? `<img class="lib-thumb" src="${item.thumbnail}" alt="" loading="lazy" />`
+      : `<svg viewBox="0 0 24 24" width="20" height="20"><path d="M8 5v14l11-7z" fill="currentColor"/></svg>`;
+    const artStyle = item.thumbnail ? '' : ` style="background:${gradientFor(item.title)}"`;
     row.innerHTML = `
-      <div class="lib-art" style="background:${gradientFor(item.title)}">
-        <svg viewBox="0 0 24 24" width="20" height="20"><path d="M8 5v14l11-7z" fill="currentColor"/></svg>
+      <div class="lib-art${item.thumbnail ? ' has-thumb' : ''}"${artStyle}>
+        ${artInner}
       </div>
       <div class="lib-text">
         <span class="lib-title">${escapeHtml(item.title)}</span>
@@ -803,3 +911,28 @@ window.addEventListener('pointerup', (e) => {
 /* ------------------------------------------------------------------ */
 
 renderLibrary(loadLibrary());
+
+// Backfill previews for video items downloaded before thumbnails existed.
+// Runs in the background, one at a time, and re-renders as each lands.
+(async function backfillThumbnails() {
+  const items = loadLibrary();
+  const missing = items.filter((i) => !i.audioOnly && !i.thumbnail);
+  if (missing.length === 0) return;
+
+  let changed = false;
+  for (const item of missing) {
+    const thumb = await captureVideoThumbnail(item.filePath || item.webPath);
+    if (!thumb) continue;
+    // Re-read the library so we don't clobber concurrent edits (deletes).
+    const current = loadLibrary();
+    const target = current.find((i) => i.id === item.id);
+    if (!target) continue;
+    target.thumbnail = thumb;
+    saveLibrary(current);
+    changed = true;
+    renderLibrary(current);
+  }
+  if (changed) {
+    /* already re-rendered per item */
+  }
+})();
