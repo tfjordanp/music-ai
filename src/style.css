@@ -920,6 +920,14 @@ body {
   transform: scale(0.98);
   background: var(--surface-2);
 }
+/* Long-press feedback: subtle scale + glow while the hold timer runs. */
+.lib-item.pressing {
+  transform: scale(0.97);
+  background: var(--surface-2);
+  border-color: rgba(124, 92, 255, 0.5);
+  box-shadow: 0 0 18px -6px rgba(124, 92, 255, 0.7);
+}
+
 .lib-item.removing {
   opacity: 0;
   transform: translateX(60px) scale(0.9);
@@ -1136,13 +1144,46 @@ body {
   transform: translate(-50%, 0);
 }
 
+.sheet-head {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin-bottom: 16px;
+  min-height: 32px;
+}
 .sheet-grab {
   width: 44px;
   height: 5px;
-  margin: 0 auto 16px;
   border-radius: 999px;
   background: rgba(255, 255, 255, 0.25);
 }
+.sheet-actions {
+  position: absolute;
+  right: 0;
+  top: 50%;
+  transform: translateY(-50%);
+  display: flex;
+  gap: 6px;
+}
+.sheet-icon {
+  display: grid;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
+  color: var(--text);
+  cursor: pointer;
+  transition: transform 0.15s var(--ease-spring), background 0.2s, color 0.2s;
+}
+.sheet-icon:active {
+  transform: scale(0.86);
+  background: rgba(124, 92, 255, 0.25);
+  color: #fff;
+}
+
 
 .player-art {
   position: relative;
@@ -1648,9 +1689,9 @@ body {
   width: 100%;
   max-width: 460px;
   transform: translate(-50%, 110%);
-  padding: 10px 16px calc(16px + env(safe-area-inset-bottom));
+  padding: 8px 14px calc(12px + env(safe-area-inset-bottom));
   background: linear-gradient(180deg, #1a1a2e 0%, #0e0e18 100%);
-  border-radius: 26px 26px 0 0;
+  border-radius: 22px 22px 0 0;
   border-top: 1px solid var(--border);
   box-shadow: 0 -20px 60px -20px rgba(0, 0, 0, 0.9);
   transition: transform 0.42s var(--ease-spring);
@@ -1660,16 +1701,16 @@ body {
 }
 
 .action-grab {
-  width: 44px;
-  height: 5px;
-  margin: 0 auto 14px;
+  width: 40px;
+  height: 4px;
+  margin: 0 auto 10px;
   border-radius: 999px;
   background: rgba(255, 255, 255, 0.25);
 }
 
 .action-title {
-  margin: 0 4px 14px;
-  font-size: 14px;
+  margin: 0 4px 10px;
+  font-size: 12.5px;
   font-weight: 600;
   color: var(--text-dim);
   white-space: nowrap;
@@ -1680,20 +1721,20 @@ body {
 .action-list {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 6px;
 }
 
 .action-item {
   display: flex;
   align-items: center;
-  gap: 14px;
+  gap: 12px;
   width: 100%;
-  padding: 14px 16px;
+  padding: 10px 12px;
   border: 1px solid var(--border);
-  border-radius: 16px;
+  border-radius: 13px;
   background: var(--surface);
   color: var(--text);
-  font-size: 15px;
+  font-size: 14px;
   font-weight: 600;
   text-align: left;
   cursor: pointer;
@@ -1722,10 +1763,10 @@ body {
 .action-ico {
   display: grid;
   place-items: center;
-  width: 38px;
-  height: 38px;
+  width: 32px;
+  height: 32px;
   flex: 0 0 auto;
-  border-radius: 11px;
+  border-radius: 9px;
   color: #fff;
 }
 .action-ico.open {
@@ -1745,24 +1786,6 @@ body {
   flex: 1;
 }
 
-.action-cancel {
-  width: 100%;
-  margin-top: 10px;
-  padding: 14px;
-  border: 1px solid var(--border);
-  border-radius: 16px;
-  background: transparent;
-  color: var(--text-dim);
-  font-size: 15px;
-  font-weight: 600;
-  cursor: pointer;
-  transition: transform 0.15s var(--ease-spring), background 0.2s, color 0.2s;
-}
-.action-cancel:active {
-  transform: scale(0.97);
-  background: var(--surface-2);
-  color: var(--text);
-}
 
 /* ------------------------------------------------------------------ */
 /*  Reduced motion                                                     */

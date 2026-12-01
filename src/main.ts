@@ -413,8 +413,19 @@ app.innerHTML = `
   <!-- Player bottom sheet -->
   <div class="sheet-backdrop" id="sheet-backdrop" hidden></div>
   <section class="player-sheet" id="player" aria-hidden="true">
-    <div class="sheet-grab" id="sheet-grab" aria-hidden="true"></div>
+    <div class="sheet-head">
+      <div class="sheet-grab" id="sheet-grab" aria-hidden="true"></div>
+      <div class="sheet-actions">
+        <button class="sheet-icon" id="player-open" type="button" aria-label="Open with another app">
+          <svg viewBox="0 0 24 24" width="20" height="20"><path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5" stroke="currentColor" stroke-width="1.9" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        </button>
+        <button class="sheet-icon" id="player-share" type="button" aria-label="Share">
+          <svg viewBox="0 0 24 24" width="20" height="20"><path d="M12 15V4M8 8l4-4 4 4M5 13v6a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-6" stroke="currentColor" stroke-width="1.9" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        </button>
+      </div>
+    </div>
     <div class="player-art" id="player-art">
+
       <div class="vinyl" aria-hidden="true"></div>
       <div class="eq" aria-hidden="true">
         <span></span><span></span><span></span><span></span><span></span>
@@ -488,8 +499,8 @@ app.innerHTML = `
         <span class="action-label">Delete</span>
       </button>
     </div>
-    <button class="action-cancel" id="action-cancel" type="button">Cancel</button>
   </div>
+
 
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
   <div class="confetti" id="confetti" aria-hidden="true"></div>
@@ -1351,8 +1362,40 @@ function renderLibrary(items: LibraryItem[]) {
       </button>
     `;
 
+    // Tap → open player. Long-press (~450ms) → open the action sheet.
+    // `longPressFired` suppresses the click that follows a long-press so the
+    // player doesn't also open.
+    let longPressTimer: number | undefined;
+    let longPressFired = false;
+
+    const cancelLongPress = () => {
+      if (longPressTimer !== undefined) {
+        window.clearTimeout(longPressTimer);
+        longPressTimer = undefined;
+      }
+      row.classList.remove('pressing');
+    };
+
+    row.addEventListener('pointerdown', (e) => {
+      if ((e.target as HTMLElement).closest('.lib-more')) return;
+      longPressFired = false;
+      row.classList.add('pressing');
+      longPressTimer = window.setTimeout(() => {
+        longPressFired = true;
+        row.classList.remove('pressing');
+        openActionSheet(item, row);
+      }, 450);
+    });
+    row.addEventListener('pointerup', cancelLongPress);
+    row.addEventListener('pointerleave', cancelLongPress);
+    row.addEventListener('pointercancel', cancelLongPress);
+
     row.addEventListener('click', (e) => {
       if ((e.target as HTMLElement).closest('.lib-more')) return;
+      if (longPressFired) {
+        longPressFired = false;
+        return;
+      }
       openPlayer(item);
     });
 
@@ -1363,6 +1406,7 @@ function renderLibrary(items: LibraryItem[]) {
 
 
     libList.appendChild(row);
+
   });
 }
 
@@ -1474,9 +1518,9 @@ const actionTitle = $('#action-sheet-title') as HTMLElement;
 const actionOpenBtn = $('#action-open') as HTMLButtonElement;
 const actionShareBtn = $('#action-share') as HTMLButtonElement;
 const actionDeleteBtn = $('#action-delete') as HTMLButtonElement;
-const actionCancelBtn = $('#action-cancel') as HTMLButtonElement;
 
 let pendingAction: { item: LibraryItem; row: HTMLElement } | null = null;
+
 
 function openActionSheet(item: LibraryItem, row: HTMLElement) {
   pendingAction = { item, row };
@@ -1500,8 +1544,8 @@ function closeActionSheet() {
   pendingAction = null;
 }
 
-actionCancelBtn.addEventListener('click', closeActionSheet);
 actionBackdrop.addEventListener('click', closeActionSheet);
+
 document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape' && !actionSheet.hidden) closeActionSheet();
 });
@@ -1615,6 +1659,30 @@ backdrop.addEventListener('click', closePlayer);
 playBtn.addEventListener('click', () => player.toggle());
 $('#back10')!.addEventListener('click', () => player.skip(-10));
 $('#fwd10')!.addEventListener('click', () => player.skip(10));
+
+// Direct share / open-with actions for the currently-playing item.
+$('#player-share')!.addEventListener('click', async () => {
+  const item = player.item;
+  const filePath = item?.filePath || item?.webPath;
+  if (!filePath) {
+    toast('File path unavailable', 'error');
+    return;
+  }
+  const res = await Ytdl.shareFile({ filePath });
+  if (!res.shared) toast('Could not share this file', 'error');
+});
+
+$('#player-open')!.addEventListener('click', async () => {
+  const item = player.item;
+  const filePath = item?.filePath || item?.webPath;
+  if (!filePath) {
+    toast('File path unavailable', 'error');
+    return;
+  }
+  const res = await Ytdl.openFile({ filePath });
+  if (!res.opened) toast('No app can open this file', 'error');
+});
+
 
 seek.addEventListener('input', () => {
   seeking = true;

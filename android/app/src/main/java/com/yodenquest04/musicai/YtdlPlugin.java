@@ -424,10 +424,13 @@ public class YtdlPlugin extends Plugin {
                 view.setDataAndType(uri, mime);
                 view.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
 
-                // If nothing can handle this type, tell the UI instead of crashing.
+                // Prioritize the format-specific MIME so the best-matched apps
+                // appear first. If nothing handles that exact type, fall back to
+                // */* so ANY app (file managers, generic viewers) can still open
+                // it — the file should always be openable with something.
                 if (view.resolveActivity(getContext().getPackageManager()) == null) {
-                    call.reject("No app can open this file", "NO_APP");
-                    return;
+                    Log.d(TAG, "openFile: no app for " + mime + ", falling back to */*");
+                    view.setDataAndType(uri, "*/*");
                 }
 
                 Intent chooser = Intent.createChooser(view, "Open with");
@@ -438,6 +441,7 @@ public class YtdlPlugin extends Plugin {
                 res.put("opened", true);
                 call.resolve(res);
             } catch (Exception e) {
+
                 Log.e(TAG, "openFile error", e);
                 call.reject(e.getMessage() != null ? e.getMessage() : "Open failed", "OPEN_FAILED");
             }
