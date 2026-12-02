@@ -1,6 +1,8 @@
 import './style.css';
 import { Capacitor } from '@capacitor/core';
+import { App } from '@capacitor/app';
 import { Clipboard } from '@capacitor/clipboard';
+
 import { Ytdl, YtdlError, type DownloadTask, type YtdlProgress } from './ytdl-plugin';
 import {
   addToLibrary,
@@ -1722,10 +1724,32 @@ window.addEventListener('pointerup', (e) => {
 });
 
 /* ------------------------------------------------------------------ */
+/*  Android hardware / gesture back button                             */
+/* ------------------------------------------------------------------ */
+
+// Intercept the Android back button so it closes the topmost overlay instead
+// of exiting the app. Priority (topmost first): delete modal → action sheet →
+// player sheet. Only when nothing is open do we actually exit.
+if (Capacitor.isNativePlatform()) {
+  App.addListener('backButton', () => {
+    if (!deleteModal.hidden) {
+      closeDeleteModal();
+    } else if (!actionSheet.hidden) {
+      closeActionSheet();
+    } else if (playerSheet.classList.contains('open')) {
+      closePlayer();
+    } else {
+      void App.exitApp();
+    }
+  });
+}
+
+/* ------------------------------------------------------------------ */
 /*  Boot                                                               */
 /* ------------------------------------------------------------------ */
 
 renderLibrary(loadLibrary());
+
 
 /* ------------------------------------------------------------------ */
 /*  Scroll-to-top FAB                                                  */
