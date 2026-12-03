@@ -422,8 +422,9 @@ app.innerHTML = `
           <svg viewBox="0 0 24 24" width="20" height="20"><path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5" stroke="currentColor" stroke-width="1.9" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>
         </button>
         <button class="sheet-icon" id="player-share" type="button" aria-label="Share">
-          <svg viewBox="0 0 24 24" width="20" height="20"><path d="M12 15V4M8 8l4-4 4 4M5 13v6a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-6" stroke="currentColor" stroke-width="1.9" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          <svg viewBox="0 0 24 24" width="20" height="20"><path d="M18 16.08c-.76 0-1.44.3-1.96.77L8.91 12.7c.05-.23.09-.46.09-.7s-.04-.47-.09-.7l7.05-4.11c.54.5 1.25.81 2.04.81 1.66 0 3-1.34 3-3s-1.34-3-3-3-3 1.34-3 3c0 .24.04.47.09.7L8.04 9.81C7.5 9.31 6.79 9 6 9c-1.66 0-3 1.34-3 3s1.34 3 3 3c.79 0 1.5-.31 2.04-.81l7.12 4.16c-.05.21-.08.43-.08.65 0 1.61 1.31 2.92 2.92 2.92s2.92-1.31 2.92-2.92-1.31-2.92-2.92-2.92z" fill="currentColor"/></svg>
         </button>
+
       </div>
     </div>
     <div class="player-art" id="player-art">
@@ -490,8 +491,9 @@ app.innerHTML = `
       </button>
       <button class="action-item" id="action-share" type="button">
         <span class="action-ico share" aria-hidden="true">
-          <svg viewBox="0 0 24 24" width="20" height="20"><path d="M12 15V4M8 8l4-4 4 4M5 13v6a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-6" stroke="currentColor" stroke-width="1.9" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          <svg viewBox="0 0 24 24" width="20" height="20"><path d="M18 16.08c-.76 0-1.44.3-1.96.77L8.91 12.7c.05-.23.09-.46.09-.7s-.04-.47-.09-.7l7.05-4.11c.54.5 1.25.81 2.04.81 1.66 0 3-1.34 3-3s-1.34-3-3-3-3 1.34-3 3c0 .24.04.47.09.7L8.04 9.81C7.5 9.31 6.79 9 6 9c-1.66 0-3 1.34-3 3s1.34 3 3 3c.79 0 1.5-.31 2.04-.81l7.12 4.16c-.05.21-.08.43-.08.65 0 1.61 1.31 2.92 2.92 2.92s2.92-1.31 2.92-2.92-1.31-2.92-2.92-2.92z" fill="currentColor"/></svg>
         </span>
+
         <span class="action-label">Share</span>
       </button>
       <button class="action-item danger" id="action-delete" type="button">
@@ -564,12 +566,23 @@ const urlInput = $('#url') as HTMLInputElement;
 const clearBtn = $('#clear') as HTMLButtonElement;
 const downloadBtn = $('#download') as HTMLButtonElement;
 const progressCard = $('#progress-card') as HTMLElement;
+// Declared here (before autoSwitchMode) so the helper can reference it safely.
+const modeEl = $('#mode')!;
+
+let autoSwitchTimer: number | undefined;
 
 urlInput.addEventListener('input', () => {
   clearBtn.hidden = urlInput.value.length === 0;
   // Clear any stale validation hint as soon as the user edits.
   showFieldHint(null);
+  // Debounced platform detection so pasting/typing a link auto-picks the mode
+  // once the user pauses — feels like they tapped the segment themselves.
+  window.clearTimeout(autoSwitchTimer);
+  autoSwitchTimer = window.setTimeout(() => {
+    if (urlInput.value.trim()) autoSwitchMode(urlInput.value);
+  }, 400);
 });
+
 
 
 clearBtn.addEventListener('click', () => {
@@ -595,20 +608,87 @@ async function readClipboard(): Promise<string> {
   }
 }
 
+/**
+ * Detect the platform of a URL and the mode it implies.
+ * Returns the platform's display name + suggested mode, or null if unknown.
+ * Video-first platforms → 'video'; audio-first platforms → 'audio'.
+ */
+function detectPlatform(raw: string): { name: string; mode: Mode } | null {
+  let host: string;
+  try {
+    const input = raw.trim();
+    const hasScheme = /^[a-z][a-z0-9+.-]*:\/\//i.test(input);
+    host = new URL(hasScheme ? input : `https://${input}`).hostname.toLowerCase();
+  } catch {
+    return null;
+  }
+  // Strip a leading "www." / "m." / "music." etc. for matching.
+  const bare = host.replace(/^(www\.|m\.|mobile\.|music\.)/, '');
+
+  const VIDEO: Array<[RegExp, string]> = [
+    [/(^|\.)youtube\.com$|(^|\.)youtu\.be$/, 'YouTube'],
+    [/(^|\.)facebook\.com$|(^|\.)fb\.watch$/, 'Facebook'],
+    [/(^|\.)instagram\.com$/, 'Instagram'],
+    [/(^|\.)tiktok\.com$/, 'TikTok'],
+    [/(^|\.)twitter\.com$|(^|\.)x\.com$/, 'X'],
+    [/(^|\.)vimeo\.com$/, 'Vimeo'],
+    [/(^|\.)dailymotion\.com$/, 'Dailymotion'],
+    [/(^|\.)twitch\.tv$/, 'Twitch'],
+    [/(^|\.)reddit\.com$|(^|\.)redd\.it$/, 'Reddit'],
+    [/(^|\.)pinterest\.[a-z.]+$/, 'Pinterest'],
+    [/(^|\.)snapchat\.com$/, 'Snapchat'],
+    [/(^|\.)linkedin\.com$/, 'LinkedIn'],
+    [/(^|\.)rumble\.com$/, 'Rumble'],
+    [/(^|\.)bilibili\.com$/, 'Bilibili'],
+  ];
+  const AUDIO: Array<[RegExp, string]> = [
+    [/(^|\.)spotify\.com$/, 'Spotify'],
+    [/(^|\.)soundcloud\.com$/, 'SoundCloud'],
+    [/(^|\.)music\.apple\.com$|(^|\.)itunes\.apple\.com$/, 'Apple Music'],
+    [/(^|\.)deezer\.com$/, 'Deezer'],
+    [/(^|\.)tidal\.com$/, 'Tidal'],
+    [/(^|\.)bandcamp\.com$/, 'Bandcamp'],
+    [/(^|\.)audiomack\.com$/, 'Audiomack'],
+    [/(^|\.)mixcloud\.com$/, 'Mixcloud'],
+    [/(^|\.)pandora\.com$/, 'Pandora'],
+  ];
+
+  for (const [re, name] of VIDEO) if (re.test(bare)) return { name, mode: 'video' };
+  for (const [re, name] of AUDIO) if (re.test(bare)) return { name, mode: 'audio' };
+  return null;
+}
+
+/**
+ * Switch the download mode by "clicking" the matching segment button, so the
+ * change reuses the exact same handler a real tap would — the thumb slides,
+ * aria-selected updates, and the quality chips dim/undim identically. Only
+ * acts when the mode actually differs, so it never fights the user.
+ */
+function autoSwitchMode(raw: string) {
+  const platform = detectPlatform(raw);
+  if (!platform || platform.mode === mode) return;
+  const segBtn = modeEl.querySelector<HTMLButtonElement>(`.seg[data-mode="${platform.mode}"]`);
+  if (!segBtn) return;
+  segBtn.click();
+  toast(`Switched to ${platform.mode === 'video' ? 'Video' : 'Audio'} for ${platform.name}`, 'info');
+}
+
 $('#paste')!.addEventListener('click', async () => {
   const text = (await readClipboard()).trim();
   if (text) {
     urlInput.value = text;
     clearBtn.hidden = false;
     urlInput.focus();
+    autoSwitchMode(text);
   } else {
     toast('Clipboard is empty', 'error');
   }
 });
 
+
 // Mode segmented control
-const modeEl = $('#mode')!;
 modeEl.querySelectorAll<HTMLButtonElement>('.seg').forEach((btn) => {
+
   btn.addEventListener('click', () => {
     mode = btn.dataset.mode as Mode;
     modeEl.querySelectorAll<HTMLButtonElement>('.seg').forEach((b) => {
