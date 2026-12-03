@@ -45,7 +45,48 @@ class PoTokenWebView private constructor(
                 safeBrowsingEnabled = false
             }
             userAgentString = USER_AGENT
-            blockNetworkLoads = true
+            // NOTE: keep network loads enabled. The BotGuard program is fetched
+            // from a remote trustedResourceUrl obtained from the Create/GenerateIT
+            // endpoints, so a fully-offline WebView never initializes the VM and
+            // downloadAndRunBotguard() never completes.
+            blockNetworkLoads = false
+        }
+
+        // Instrument the WebView so failures are visible in logcat instead of
+        // hanging silently for minutes.
+        webView.webChromeClient = object : android.webkit.WebChromeClient() {
+            override fun onConsoleMessage(message: android.webkit.ConsoleMessage): Boolean {
+                Log.d(TAG, "[JS] ${message.message()} (${message.lineNumber()})")
+                return super.onConsoleMessage(message)
+            }
+        }
+        webView.webViewClient = object : android.webkit.WebViewClient() {
+            private var botguardStarted = false
+
+            override fun onPageFinished(view: WebView?, url: String?) {
+                Log.d(TAG, "onPageFinished: $url")
+                super.onPageFinished(view, url)
+                // Deterministically kick off the BotGuard handshake once the page
+                // (and its <head> JS) has loaded. The injected <script> approach is
+                // unreliable through loadDataWithBaseURL and was leaving the
+                // generator stalled. Call it directly here: onPageFinished already
+                // runs on the main thread, and downloadAndRunBotguard() immediately
+                // dispatches its network work to Dispatchers.IO, so it won't block.
+                if (!botguardStarted) {
+                    botguardStarted = true
+                    Log.d(TAG, "onPageFinished -> invoking downloadAndRunBotguard()")
+                    downloadAndRunBotguard()
+                }
+            }
+
+            override fun onReceivedError(
+                view: WebView?,
+                request: android.webkit.WebResourceRequest,
+                error: android.webkit.WebResourceError,
+            ) {
+                Log.e(TAG, "onReceivedError: ${error.description} for ${request.url}")
+                super.onReceivedError(view, request, error)
+            }
         }
 
         webView.addJavascriptInterface(this, JS_INTERFACE)
@@ -61,12 +102,13 @@ class PoTokenWebView private constructor(
                 val html = context.assets.open("po_token.html").bufferedReader().use { it.readText() }
 
                 withContext(Dispatchers.Main) {
+                    // The WebViewClient set in init() invokes
+                    // downloadAndRunBotguard() from onPageFinished(). Load the raw
+                    // HTML here (no injected <script>) so the BotGuard handshake is
+                    // driven deterministically from that callback.
                     webView.loadDataWithBaseURL(
                         "https://www.youtube.com",
-                        html.replaceFirst(
-                            "</body>",
-                            "\n$JS_INTERFACE.downloadAndRunBotguard()</body>"
-                        ),
+                        html,
                         "text/html",
                         "utf-8",
                         null,

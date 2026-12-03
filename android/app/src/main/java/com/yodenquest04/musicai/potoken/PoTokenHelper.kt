@@ -2,13 +2,21 @@ package com.yodenquest04.musicai.potoken
 
 import android.content.Context
 import android.util.Log
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.future.future
+import java.util.concurrent.CompletableFuture
 
 /**
- * Bridge for the Java `YtdlPlugin` to access PoToken generation from Kotlin.
+ * Java-friendly bridge for generating YouTube PoTokens from the worker thread
+ * without ever using runBlocking (which deadlocks the WebView message loop).
  */
 object PoTokenHelper {
 
     private const val TAG = "PoTokenHelper"
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
     private var generator: NewPipePoTokenGenerator? = null
 
@@ -23,25 +31,29 @@ object PoTokenHelper {
     }
 
     /**
-     * Resolves the YouTube video ID from a URL, then attempts to obtain a
-     * web-client PoToken. Returns null if it cannot be generated.
+     * Asynchronously generate a PoToken. Returns a [CompletableFuture] that the
+     * Java worker thread can `.get()` without blocking the main Looper (the
+     * suspended work runs on Dispatchers.Main.immediate internally).
      */
     @JvmStatic
-    fun getPoToken(context: Context, url: String): PoTokenBundle? {
-        return runCatching {
-            val videoId = extractVideoId(url) ?: return@runCatching null
+    fun getPoTokenAsync(context: Context, url: String): CompletableFuture<PoTokenBundle?> {
+        val videoId = extractVideoId(url)
+        if (videoId == null) {
+            Log.d(TAG, "getPoTokenAsync: could not extract videoId from url=$url")
+            return CompletableFuture.completedFuture(null)
+        }
+        Log.d(TAG, "getPoTokenAsync: extracted videoId=$videoId")
 
+        return scope.future {
+            NewPipeInitializer.ensureInitialized()
             val gen = getGenerator(context)
-            val result = gen.getWebClientPoToken(videoId) ?: return@runCatching null
-
+            val result = gen.getPoTokenSuspend(videoId)
             PoTokenBundle(
                 visitorData = result.visitorData,
                 poToken = result.playerRequestPoToken,
                 streamingPoToken = result.streamingDataPoToken,
             )
-        }.onFailure {
-            Log.e(TAG, "Failed to generate poToken", it)
-        }.getOrNull()
+        }
     }
 
     private fun extractVideoId(url: String): String? {

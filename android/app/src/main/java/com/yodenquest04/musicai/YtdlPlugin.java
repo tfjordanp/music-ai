@@ -198,11 +198,15 @@ public class YtdlPlugin extends Plugin {
 
                 Log.d(TAG, "ffmpegLocation: " + ffmpegLocation);
 
-                // Generate a YouTube PoToken (visitor_data + poToken) to pass to
-                // yt-dlp so it can bypass bot-detection on YouTube formats.
+                // Generate a YouTube PoToken asynchronously. We block this worker
+                // thread on the future (it is NOT the main thread), while the actual
+                // WebView handshake runs on Dispatchers.Main internally — so the
+                // WebView message loop is never starved.
                 String potokenJson = null;
                 try {
-                    PoTokenBundle pot = PoTokenHelper.getPoToken(getContext(), url);
+                    PoTokenBundle pot = PoTokenHelper
+                            .getPoTokenAsync(getContext(), url)
+                            .get();
                     if (pot != null) {
                         JSObject potObj = new JSObject();
                         potObj.put("visitorData", pot.getVisitorData());
