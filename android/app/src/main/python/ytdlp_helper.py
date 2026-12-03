@@ -461,6 +461,9 @@ def download_media(url, output_dir, ffmpeg_location=None, audio_only=False, qual
                 visitor_data = pot.get('visitorData')
                 player_pot = pot.get('poToken')
                 streaming_pot = pot.get('streamingPoToken')
+                print(f"[POTOKEN] visitor_data={visitor_data!r}")
+                print(f"[POTOKEN] player_pot={player_pot!r}")
+                print(f"[POTOKEN] streaming_pot={streaming_pot!r}")
                 youtube_args = {}
                 if visitor_data:
                     youtube_args['visitor_data'] = [visitor_data]
@@ -470,7 +473,12 @@ def download_media(url, output_dir, ffmpeg_location=None, audio_only=False, qual
                 if player_pot:
                     tokens.append(f"web.player+{player_pot}")
                 if tokens:
-                    youtube_args['po_token'] = [','.join(tokens)]
+                    # Pass a LIST of separate "CLIENT.CONTEXT+TOKEN" strings, NOT a
+                    # single comma-joined string. yt-dlp's _get_config_po_token()
+                    # iterates the list and partition()s each element on '+', so a
+                    # comma-joined string would leave the comma + 2nd token inside
+                    # the first token's value and fail base64url validation.
+                    youtube_args['po_token'] = tokens
                 if youtube_args:
                     ydl_opts['extractor_args'] = {'youtube': youtube_args}
                     print(f"[POTOKEN] injected YouTube extractor args: {list(youtube_args.keys())}")
