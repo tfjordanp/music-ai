@@ -9,6 +9,20 @@ import yt_dlp.utils
 import json
 
 # =====================================================================
+# QUICKJS TOGGLE (programmatic)
+# =====================================================================
+# Enable/disable the QuickJS JavaScript runtime used for yt-dlp's "n" (NSig)
+# and signature challenge solving. When enabled (default), yt-dlp can access
+# the highest-quality DASH formats but may be slower if the challenge solver is
+# out of sync with YouTube's current player. When disabled, yt-dlp skips the
+# challenge (accepting a lower max resolution) but starts/stops much faster.
+#
+# Toggle at runtime from Python code with:
+#     import ytdlp_helper
+#     ytdlp_helper.USE_QUICKJS = False
+USE_QUICKJS = False
+
+# =====================================================================
 # SYSTEM LEVEL INJECTION: Mirror Class Structures for yt-dlp's Popen.run
 # =====================================================================
 print("[AI-PATCH] Initializing class-safe execution interceptor...")
@@ -427,7 +441,7 @@ def download_media(url, output_dir, ffmpeg_location=None, audio_only=False, qual
                 'quickjs': {
                     'path': ffmpeg_location+'/libqjs.so'
                 }
-            },
+            } if USE_QUICKJS else {},
         }
 
         # Inject YouTube PoToken (visitor_data + po_token) when supplied.
