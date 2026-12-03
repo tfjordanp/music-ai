@@ -19,6 +19,8 @@ import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.CapacitorPlugin;
 import com.chaquo.python.PyObject;
 import com.chaquo.python.Python;
+import com.yodenquest04.musicai.potoken.PoTokenHelper;
+import com.yodenquest04.musicai.potoken.PoTokenBundle;
 
 import org.json.JSONException;
 
@@ -196,8 +198,28 @@ public class YtdlPlugin extends Plugin {
 
                 Log.d(TAG, "ffmpegLocation: " + ffmpegLocation);
 
+                // Generate a YouTube PoToken (visitor_data + poToken) to pass to
+                // yt-dlp so it can bypass bot-detection on YouTube formats.
+                String potokenJson = null;
+                try {
+                    PoTokenBundle pot = PoTokenHelper.getPoToken(getContext(), url);
+                    if (pot != null) {
+                        JSObject potObj = new JSObject();
+                        potObj.put("visitorData", pot.getVisitorData());
+                        potObj.put("poToken", pot.getPoToken());
+                        if (pot.getStreamingPoToken() != null) {
+                            potObj.put("streamingPoToken", pot.getStreamingPoToken());
+                        }
+                        potokenJson = potObj.toString();
+                        Log.d(TAG, "PoToken generated successfully");
+                    } else {
+                        Log.d(TAG, "No PoToken generated (non-YouTube or generation failed)");
+                    }
+                } catch (Throwable t) {
+                    Log.w(TAG, "PoToken generation failed (continuing without it)", t);
+                }
 
-                PyObject resultObj = helper.callAttr("download_media", url, outputDir, ffmpegLocation, audioOnly, quality, qualitySelectionStrategy, downloadId, progressCallback);
+                PyObject resultObj = helper.callAttr("download_media", url, outputDir, ffmpegLocation, audioOnly, quality, qualitySelectionStrategy, downloadId, progressCallback, potokenJson);
                 var resultStr = resultObj.toString();
                 JSObject resultJSObject = new JSObject(resultStr);
 

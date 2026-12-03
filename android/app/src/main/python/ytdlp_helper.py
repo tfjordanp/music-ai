@@ -310,7 +310,7 @@ def get_info(url):
         raise YtdlDownloadError(code, friendly)
 
 
-def download_media(url, output_dir, ffmpeg_location=None, audio_only=False, quality='best', quality_selection_strategy='right-first', download_id=None, progress_callback=None):
+def download_media(url, output_dir, ffmpeg_location=None, audio_only=False, quality='best', quality_selection_strategy='right-first', download_id=None, progress_callback=None, potoken_json=None):
     FFmpegPostProcessor._ffmpeg_location.set(ffmpeg_location)
     # Each run owns its own abort Event, keyed by download_id. This means a
     # cancel targets exactly one download and can never leak into a newer run
@@ -453,6 +453,29 @@ def download_media(url, output_dir, ffmpeg_location=None, audio_only=False, qual
                 }
             },
         }
+
+        # Inject YouTube PoToken (visitor_data + po_token) when supplied.
+        if potoken_json:
+            try:
+                pot = json.loads(potoken_json)
+                visitor_data = pot.get('visitorData')
+                player_pot = pot.get('poToken')
+                streaming_pot = pot.get('streamingPoToken')
+                youtube_args = {}
+                if visitor_data:
+                    youtube_args['visitor_data'] = [visitor_data]
+                tokens = []
+                if streaming_pot:
+                    tokens.append(f"web.gvs+{streaming_pot}")
+                if player_pot:
+                    tokens.append(f"web.player+{player_pot}")
+                if tokens:
+                    youtube_args['po_token'] = [','.join(tokens)]
+                if youtube_args:
+                    ydl_opts['extractor_args'] = {'youtube': youtube_args}
+                    print(f"[POTOKEN] injected YouTube extractor args: {list(youtube_args.keys())}")
+            except Exception as e:
+                print(f"[POTOKEN] failed to parse potoken_json: {e}")
 
 
         # CRITICAL RE-ROUTE: Ensure ffmpeg_location maps to the containing DIRECTORY,
