@@ -47,68 +47,44 @@ FFmpegPostProcessor.probe_available = property(lambda self: True)
 
 
 # 3. Create a mirror wrapper class to handle standard initialization and Popen.run()
-class AndroidNativePopenWrapper:
+#    We subclasses yt-dlp's OWN Popen (which itself subclasses subprocess.Popen and
+#    adds `communicate_or_kill`, `run`, context-manager support, etc.) so that ALL
+#    of those methods are inherited intact. We only intercept construction to
+#    redirect ffmpeg/ffprobe executables and inject LD_LIBRARY_PATH.
+_ORIGINAL_YTDLP_POPEN = yt_dlp.utils.Popen
+
+
+def _transform_args(args, kwargs):
+    if args and isinstance(args, list):
+        global_ffmpeg_location = FFmpegPostProcessor._ffmpeg_location.get()
+        if global_ffmpeg_location:
+            real_ffmpeg = os.path.join(global_ffmpeg_location, "libffmpeg.so")
+            real_ffprobe = os.path.join(global_ffmpeg_location, "libffprobe.so")
+
+            if args[0] == 'ffmpeg' or 'libffmpeg.so' in args[0]:
+                args[0] = real_ffmpeg
+            elif args[0] == 'ffprobe' or 'libffprobe.so' in args[0]:
+                args[0] = real_ffprobe
+
+            # Apply custom dynamic library linkages
+            env = kwargs.get('env') or os.environ.copy()
+            env['LD_LIBRARY_PATH'] = global_ffmpeg_location + ":" + env.get('LD_LIBRARY_PATH', '')
+            kwargs['env'] = env
+
+            print(f"\n================================================================")
+            print(f"[AI-STREAM] EXECUTING INTERCEPTED CORE LOG SEQUENCE:")
+            print(f"[AI-STREAM] Command: {' '.join(args)}")
+            print(f"================================================================\n")
+
+    kwargs['stdout'] = subprocess.PIPE
+    kwargs['stderr'] = subprocess.PIPE
+    return args, kwargs
+
+
+class AndroidNativePopenWrapper(_ORIGINAL_YTDLP_POPEN):
     def __init__(self, args, *vargs, **kwargs):
-        self.proc = AndroidNativePopenWrapper.execute_transform(args, *vargs, **kwargs)
-
-    def __getattr__(self, name):
-        return getattr(self.proc, name)
-
-    @staticmethod
-    def execute_transform(args, *vargs, **kwargs):
-        if args and isinstance(args, list):
-            global_ffmpeg_location = FFmpegPostProcessor._ffmpeg_location.get()
-            if global_ffmpeg_location:
-                real_ffmpeg = os.path.join(global_ffmpeg_location, "libffmpeg.so")
-                real_ffprobe = os.path.join(global_ffmpeg_location, "libffprobe.so")
-
-                if args[0] == 'ffmpeg' or 'libffmpeg.so' in args[0]:
-                    args[0] = real_ffmpeg
-                elif args[0] == 'ffprobe' or 'libffprobe.so' in args[0]:
-                    args[0] = real_ffprobe
-
-                # Apply custom dynamic library linkages
-                env = kwargs.get('env') or os.environ.copy()
-                env['LD_LIBRARY_PATH'] = global_ffmpeg_location + ":" + env.get('LD_LIBRARY_PATH', '')
-                kwargs['env'] = env
-
-                print(f"\n================================================================")
-                print(f"[AI-STREAM] EXECUTING INTERCEPTED CORE LOG SEQUENCE:")
-                print(f"[AI-STREAM] Command: {' '.join(args)}")
-                print(f"================================================================\n")
-
-        kwargs['stdout'] = subprocess.PIPE
-        kwargs['stderr'] = subprocess.PIPE
-
-        return subprocess.Popen(args, *vargs, **kwargs)
-
-    @classmethod
-    def run(cls, args, *vargs, **kwargs):
-        print(f"[AI-STREAM] Popen.run entry captured natively.")
-        proc = cls.execute_transform(args, *vargs, **kwargs)
-        stdout_data, stderr_data = proc.communicate()
-
-        # Safe decoding helper to handle both text and binary environments cleanly
-        def safe_decode(data):
-            if data is None:
-                return ""
-            if isinstance(data, str):
-                return data
-            return data.decode('utf-8', errors='ignore')
-
-        stdout_str = safe_decode(stdout_data)
-        stderr_str = safe_decode(stderr_data)
-
-        print("\n=================== RAW FFMPEG CONSOLE LOGS ===================")
-        if stderr_str:
-            print(stderr_str)
-        else:
-            print("[AI-STREAM] Stderr execution log array was completely empty.")
-        if stdout_str:
-            print(stdout_str)
-        print("================================================================\n")
-
-        return stdout_str, stderr_str, proc.returncode
+        args, kwargs = _transform_args(args, kwargs)
+        super().__init__(args, *vargs, **kwargs)
 
 
 # --- ROUTE INJECTIONS DIRECTLY INTO YT-DLP'S ENVIRONMENT HANDLES ---
